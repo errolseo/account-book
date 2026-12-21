@@ -1,0 +1,14 @@
+# 개인 데이터는 이 공개 저장소에 절대 올리지 않습니다.
+data/
+import/
+*.xlsx
+*.xls
+*.local.json
+hidden*.json
+
+node_modules/
+.DS_Store
+Thumbs.db
+dist/
+.serena/
+*.tsbuildinfo
