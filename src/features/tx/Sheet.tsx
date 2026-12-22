@@ -10,12 +10,13 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { num, fmtCellDate, todayStr, nowStr, isDataDate } from '../../lib/util.ts';
 import { periodOf, anchorYm } from '../../lib/period.ts';
-import { txType, catInfo, typeLabel, lineList } from '../../lib/model.ts';
+import { txType, catInfo, typeLabel, lineList, lineEarnList, isLined } from '../../lib/model.ts';
+import { entityName } from '../../lib/ledger.ts';
 import { txTitle } from '../../lib/format.ts';
 import { isMultiCell, SHEET_COLS, type SheetCol } from '../../lib/paste.ts';
 import { EMPTY_DRAFT, SHEET_HEAD, rowKind, rawAmount, draftToTx, fillDraft } from '../../lib/sheet.ts';
 import { store } from '../../lib/store.ts';
-import type { Config, Tx } from '../../lib/types.ts';
+import type { Config, Tx, TxLine } from '../../lib/types.ts';
 import { getUI, getRoute } from '../../state/hooks.ts';
 import { editTx } from '../../actions.ts';
 import { Button, IconButton } from '../../components/ui/Button.tsx';
@@ -346,19 +347,27 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
   const knownCat = !unknownCat(cfg, t.cat); // 목록 보기(TxRow)·확인 필요와 같은 기준 ('대분류/소분류'·분류 별칭은 아는 분류)
   const income = kind === 'income';
   const save = (col: SheetCol) => (value: string) => commitCell(t.id, col, value, name);
-  // 여러 내역으로 나뉜 거래: 금액(합계)·내역(요약)은 자세히 편집에서 고친다
+  // 내역 줄로 나뉜 거래: 윗줄에 첫 내역, 나머지 내역은 아래 ㄴ 줄로. 줄마다 그 내역의 가격(할인 전)과 쿠폰할인·적립.
+  // 금액·내역은 자세히 편집에서 고친다
   const lines = lineList(t);
-  const multi = lines.length >= 2;
-  const linesTip = multi ? `${lines.map((l) => `${l.item || '(이름 없음)'}  ${num(l.amount)}`).join('\n')}\n\n눌러서 자세히 편집` : undefined;
+  const multi = isLined(t);
+  const linesTip = multi ? `${lines.map((l) => `${l.item || '(이름 없음)'}  ${num(l.amount)}${lineNote(cfg, l) ? `  (${lineNote(cfg, l)})` : ''}`).join('\n')}\n\n눌러서 자세히 편집` : undefined;
+  const lineAmount = (l: TxLine) => (
+    <LinesCell t={t} col="amount" title={linesTip} className={cn('justify-end num', income && 'text-good-ink')}>
+      {num(l.amount)}
+    </LinesCell>
+  );
+  const lineItem = (l: TxLine) => (
+    <LinesCell t={t} col="item" title={linesTip}>
+      <span className="truncate">{l.item}{lineNote(cfg, l) && <span className="text-ink-3"> {lineNote(cfg, l)}</span>}</span>
+    </LinesCell>
+  );
   return (
+    <>
     <tr data-id={t.id} className={rowCls}>
       <Cell col="date" value={date.value} raw={date.raw} rev={rev} label={name} onCommit={save('date')} />
       {multi
-        ? (
-          <LinesCell t={t} col="amount" title={linesTip} className={cn('justify-end num', income && 'text-good-ink')}>
-            {num(t.amount)}
-          </LinesCell>
-        )
+        ? lineAmount(lines[0])
         : <Cell col="amount" value={num(t.amount)} raw={rawAmount(t)} rev={rev} label={name} title={t.expr ? `=${t.expr}` : undefined} right className={income ? 'text-good-ink' : undefined} onCommit={save('amount')} />}
       <Cell
         col="cat"
@@ -373,17 +382,30 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
       />
       <Cell col="store" value={t.store || ''} rev={rev} label={name} list="dl-sheet-store" onCommit={save('store')} />
       {multi
-        ? (
-          <LinesCell t={t} col="item" title={linesTip}>
-            <span className="shrink-0 rounded-[5px] bg-surface-2 px-1 text-[11.5px] font-semibold text-ink-2">{lines.length}개</span>
-            <span className="truncate">{t.item}</span>
-          </LinesCell>
-        )
+        ? lineItem(lines[0])
         : <Cell col="item" value={t.item || ''} rev={rev} label={name} onCommit={save('item')} />}
       {acts}
     </tr>
+    {multi && lines.slice(1).map((l, i) => (
+      <tr key={i} data-line-of={t.id} className={rowCls}>
+        <td aria-hidden className="border-b border-line py-2 pl-3 text-ink-3">ㄴ</td>
+        {lineAmount(l)}
+        <td colSpan={2} className="border-b border-line" />
+        {lineItem(l)}
+        <td className="border-b border-line" />
+      </tr>
+    ))}
+    </>
   );
 });
+
+/** 내역 줄의 쿠폰할인·적립 ('쿠폰 -500 · 마이포인트 +30') */
+function lineNote(cfg: Config, l: TxLine): string {
+  return [
+    Number(l.discount) ? `쿠폰 -${num(l.discount)}` : '',
+    ...lineEarnList(l).map((e) => `${entityName(cfg, e.point)} ${e.amount < 0 ? '' : '+'}${num(e.amount)}`),
+  ].filter(Boolean).join(' · ');
+}
 
 /** 칸에서 바로 고칠 수 없는 값 (누르면 자세히 편집). col: 그 열 (줄이 빠져 포커스를 옮길 때 같은 열을 찾는다) */
 function LinesCell({ t, col, title, className, children }: { t: Tx; col: SheetCol; title?: string; className?: string; children: ReactNode }) {

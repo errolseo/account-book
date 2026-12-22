@@ -1,7 +1,7 @@
 // 시트(엑셀처럼 칸에 바로 입력하는 내역 표)의 순수 함수: 새 줄 → 거래, 칸 하나 고치기
 import { nowStr, parseDateInput, newId, same, isObj } from './util.ts';
 import { parseAmount } from './expr.ts';
-import { txType, payList, earnList, catIndex, canonicalTx, lineList } from './model.ts';
+import { txType, payList, earnList, catIndex, canonicalTx, isLined } from './model.ts';
 import { findEntity, entityName, earnFor, earnIsAuto, refundEarn, resolve } from './ledger.ts';
 import { splitDetail, undatedLatest, type SheetCol } from './paste.ts';
 import { inferTx, lastPay } from './infer.ts';
@@ -160,7 +160,7 @@ function rowDateBase(date: unknown, now: string): { year: string; month: string 
  */
 export function applyCell(cfg: Config, t: Tx, col: SheetCol, value: unknown, opts: { orig?: Tx; now?: string } = {}): CellResult {
   const v = String(value ?? '').trim();
-  if ((col === 'amount' || col === 'item') && lineList(t).length >= 2) return { error: '여러 내역으로 나뉜 거래는 자세히 편집에서 고쳐요' };
+  if ((col === 'amount' || col === 'item') && isLined(t)) return { error: '여러 내역으로 나뉜 거래는 자세히 편집에서 고쳐요' };
   const next: Record<string, unknown> = { ...t };
   switch (col) {
     case 'date': {

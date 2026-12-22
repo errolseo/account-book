@@ -4,7 +4,7 @@
 // (내역 줄·결제의 추가 키, 수입의 가게·적립, 이체의 units 등)는 그대로 남는다.
 import { num, nowStr, readDateText, isDataDate, clone, isObj, same } from '../../lib/util.ts';
 import { parseAmount, type AmountResult } from '../../lib/expr.ts';
-import { txType, payList, earnList, canonicalTx, lineList, lineSummary, catInfo, normalizeTx } from '../../lib/model.ts';
+import { txType, payList, earnList, canonicalTx, lineList, lineEarnList, isLined, lineSummary, catInfo, normalizeTx } from '../../lib/model.ts';
 import { resolve, getAccount, getCard, earnFor, earnIsAuto, findEntity, refundEarn, isCreditCard, BILL_NOT_CREDIT, type DiffLine } from '../../lib/ledger.ts';
 import { inferTx } from '../../lib/infer.ts';
 import { validateTx } from '../../lib/validate.ts';
@@ -20,7 +20,8 @@ export const LINE_TYPES: readonly string[] = ['expense', 'income'];
 
 /** 줄 하나에서 입력 화면이 모르는 키 (저장할 때 그대로 돌려 놓는다) */
 type Rest = Record<string, unknown>;
-export interface LineRow { item: string; amount: string; rest?: Rest }
+/** 내역 줄: 금액은 할인 전 가격, discount 는 쿠폰할인, earns 는 이 줄의 적립 */
+export interface LineRow { item: string; amount: string; discount?: string; earns?: EarnRow[]; rest?: Rest }
 export interface PayRow { method: string; amount: string; rest?: Rest }
 export interface EarnRow { point: string; amount: string }
 /** 저장을 막는 문제. field: 고칠 칸 ('date', 'amount', 'to', 'lines.1.amount', 'pays.0.method' …). warn: 막지는 않는 주의 (JSON 탭) */
@@ -55,7 +56,7 @@ export interface Draft {
   /** 불러온 문서. 저장할 때 여기서 시작한다 */
   base: Record<string, unknown>;
   /** 환불(refundOf)이면 원래 결제: 적립 자동 계산이 원래 적립을 환불 비율만큼 되돌린다 */
-  original?: Pick<Tx, 'amount' | 'earn'> | null;
+  original?: Pick<Tx, 'amount' | 'earn' | 'items'> | null;
 }
 
 /** 모든 유형의 입력 화면이 다루는 키 */
@@ -96,11 +97,16 @@ function unalias(t: Rest, type: string): Rest {
   return out;
 }
 
-/** 내역 줄: 저장된 줄(차액 줄 포함)이 2개 이상이면 그대로, 아니면 거래의 내역·금액(식) 한 줄 */
+/** 내역 줄: 저장된 줄(차액 줄 포함)이 2개 이상이거나 쿠폰할인·적립이 있으면 그대로, 아니면 거래의 내역·금액(식) 한 줄 */
 function toLines(c: Tx): LineRow[] {
-  const saved = lineList(c);
-  if (saved.length < 2) return [{ item: str(c.item), amount: c.expr ? String(c.expr) : str(c.amount) }];
-  return saved.map(({ item, amount, expr, ...rest }) => withRest({ item: str(item), amount: expr ? String(expr) : String(amount) }, restOf(rest, [])));
+  if (!isLined(c)) return [{ item: str(c.item), amount: c.expr ? String(c.expr) : str(c.amount) }];
+  return lineList(c).map(({ item, amount, expr, discount, earn, ...rest }) => {
+    const row: LineRow = { item: str(item), amount: expr ? String(expr) : String(amount) };
+    if (discount) row.discount = String(discount);
+    const earns = lineEarnList({ earn });
+    if (earns.length) row.earns = earns.map((e) => ({ point: e.point, amount: String(e.amount) }));
+    return withRest(row, restOf(rest, []));
+  });
 }
 
 /**
@@ -171,7 +177,7 @@ const earnMap = (list: Array<{ point: string; amount: number }>) => {
 const refId = (cfg: Config, ref: string) => (ref && findEntity(cfg, ref)?.v.id) || ref;
 
 /** 환불의 적립 되돌리기: 원래 적립 × 환불 비율 (음수, 버림). 포인트는 id 로 */
-const refundEarnOf = (cfg: Config, orig: Pick<Tx, 'amount' | 'earn'>, total: number) =>
+const refundEarnOf = (cfg: Config, orig: Pick<Tx, 'amount' | 'earn' | 'items'>, total: number) =>
   refundEarn(orig, total).map((e) => ({ point: refId(cfg, e.point), amount: e.amount }));
 
 export interface InitOpts {
@@ -196,9 +202,10 @@ export function initDraft(cfg: Config, t: Partial<Tx>, { isNew = false, lastPay 
   d.pays = d.pays.map((p) => ({ ...p, method: id(p.method) }));
   if (isNew && d.type === 'expense' && !d.pays[0].method && lastPay) d.pays[0] = { ...d.pays[0], method: id(lastPay) };
   d.earns = d.earns.map((e) => ({ ...e, point: id(e.point) }));
+  d.lines = d.lines.map((l) => (l.earns ? { ...l, earns: l.earns.map((e) => ({ ...e, point: id(e.point) })) } : l));
   Object.assign(d, { to: id(d.to), from: id(d.from), account: id(d.account), card: id(d.card) });
   const orig = typeof t.refundOf === 'string' && t.refundOf ? find?.(t.refundOf) : null;
-  if (orig) d.original = { amount: orig.amount, earn: orig.earn };
+  if (orig) d.original = { amount: orig.amount, earn: orig.earn, items: orig.items };
   const saved = fromDraft(cfg, d).tx;
   const auto = orig
     ? same(earnMap(earnList(saved)), earnMap(refundEarnOf(cfg, orig, Number(saved.amount) || 0)))
@@ -209,27 +216,46 @@ export function initDraft(cfg: Config, t: Partial<Tx>, { isNew = false, lastPay 
 
 export const usesLines = (d: Pick<Draft, 'type'>) => LINE_TYPES.includes(d.type);
 
-/** 내역 줄 → 저장할 줄·합계·오류. 이름도 금액도 없는 줄은 건너뛴다. 줄 금액의 식은 줄의 expr 로 남긴다 */
+/**
+ * 내역 줄 → 저장할 줄·합계·오류. 아무것도 적지 않은 줄은 건너뛴다. 줄 금액의 식은 줄의 expr 로 남긴다.
+ * 줄 금액은 할인 전 가격이고 합계는 줄마다 금액 - 쿠폰할인. 줄의 적립은 포인트를 고른 것만 (같은 포인트는 더한다)
+ */
 export function parseLines(rows: LineRow[]) {
   const lines: TxLine[] = [];
   const errors: FormErr[] = [];
   const bad = new Set<number>();
   rows.forEach((r, i) => {
-    const item = r.item.trim(), raw = String(r.amount).trim();
-    if (!item && !raw) return;
+    const item = r.item.trim(), raw = String(r.amount).trim(), rawDiscount = String(r.discount ?? '').trim();
+    const earns = (r.earns ?? []).filter((e) => e.point || String(e.amount).trim());
+    if (!item && !raw && !rawDiscount && !earns.length) return;
+    const where = rows.length > 1 ? `내역 ${i + 1}${item ? ` (${item})` : ''}: ` : '';
     const p = raw ? parseAmount(raw) : { error: '금액을 입력하세요' };
     if (p.error != null) {
-      const where = rows.length > 1 ? `내역 ${i + 1}${item ? ` (${item})` : ''}: ` : p.error === '금액을 입력하세요' ? '' : '금액: ';
-      errors.push({ field: `lines.${i}.amount`, message: where + p.error });
+      errors.push({ field: `lines.${i}.amount`, message: (where || (p.error === '금액을 입력하세요' ? '' : '금액: ')) + p.error });
       if (raw) bad.add(i); // 아직 금액을 안 적은 줄은 빨갛게 하지 않는다 (저장하려 하면 표시)
       return;
     }
     const line: TxLine = item ? { item, amount: p.value } : { amount: p.value };
     if (p.expr) line.expr = p.expr;
+    if (rawDiscount) {
+      const dc = parseAmount(rawDiscount);
+      if (dc.error != null) errors.push({ field: `lines.${i}.discount`, message: `${where}쿠폰할인: ${dc.error}` });
+      else if (dc.value) line.discount = dc.value;
+    }
+    const earn: Record<string, number> = {};
+    earns.forEach((e, j) => {
+      const rawEarn = String(e.amount).trim();
+      if (!e.point) { errors.push({ field: `lines.${i}.earns.${j}.point`, message: `${where}적립 포인트를 선택하세요` }); return; }
+      if (!rawEarn) return;
+      const a = parseAmount(rawEarn, { round: false });
+      if (a.error != null) errors.push({ field: `lines.${i}.earns.${j}.amount`, message: `${where}적립: ${a.error}` });
+      else if (a.value) earn[e.point] = (earn[e.point] || 0) + a.value;
+    });
+    if (Object.keys(earn).length) line.earn = earn;
     lines.push(r.rest ? { ...line, ...r.rest } : line);
   });
   if (!lines.length && !errors.length) errors.push({ field: 'lines.0.amount', message: '금액을 입력하세요' });
-  return { lines, errors, bad, total: lines.reduce((s, l) => s + l.amount, 0) };
+  return { lines, errors, bad, total: lines.reduce((s, l) => s + l.amount - (l.discount || 0), 0) };
 }
 
 /** 지금 입력값의 총액 (계산할 수 없으면 null) */

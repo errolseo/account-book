@@ -10,7 +10,7 @@
 //   환불(금액이 음수인 지출, refundOf = 원래 거래 id): 할부 거래면 아직 청구 안 된 회차부터 지운다.
 // 날짜·종류·금액을 읽을 수 없는 문서는 계산에서 빼고 issues 에 남긴다.
 
-import { txType, payList, earnList, isPoint } from './model.ts';
+import { txType, payList, earnList, allEarns, isPoint } from './model.ts';
 import { parseYmd, ymd, lastDay, addMonths, addMonthsDate, addDays, dayDiff, nowStr, pad, normStore, storePrefix, same, isDataDate } from './util.ts';
 import type { Account, Card, Config, Entity, Tx } from './types.ts';
 
@@ -152,13 +152,13 @@ export function earnIsAuto(cfg: Config, t: Partial<Tx>) {
 
 /**
  * 환불에 붙일 적립 되돌리기 제안 → [{ point, amount(음수) }]
- * 원래 거래의 적립 × (환불 금액 / 원래 금액), 소수점 버림. amount 는 환불 금액 (음수든 양수든 크기만 본다)
+ * 원래 거래의 적립(내역 줄의 적립 포함) × (환불 금액 / 원래 금액), 소수점 버림. amount 는 환불 금액 (음수든 양수든 크기만 본다)
  */
-export function refundEarn(orig: Pick<Tx, 'amount' | 'earn'>, amount: number) {
+export function refundEarn(orig: Pick<Tx, 'amount' | 'earn' | 'items'>, amount: number) {
   const total = Number(orig.amount) || 0;
   if (total <= 0) return [];
   const part = Math.min(Math.abs(Number(amount) || 0), total);
-  return earnList(orig).map((e) => ({ point: e.point, amount: -Math.floor((e.amount * part) / total + 1e-9) })).filter((e) => e.amount < 0);
+  return allEarns(orig).map((e) => ({ point: e.point, amount: -Math.floor((e.amount * part) / total + 1e-9) })).filter((e) => e.amount < 0);
 }
 
 /* ---------- 카드 이용기간 / 결제일 ---------- */
@@ -422,11 +422,11 @@ export function buildLedger(cfg: Config, txs: Tx[], now = nowStr()): Ledger {
     switch (type) {
       case 'expense':
         for (const p of payList(tx)) outflow(tx, p.method, p.amount, p.units != null ? Number(p.units) : undefined, 'pay');
-        for (const e of earnList(tx)) inflow(tx, e.point, e.amount, 'earn');
+        for (const e of allEarns(tx)) inflow(tx, e.point, e.amount, 'earn');
         break;
       case 'income':
         inflow(tx, tx.to ?? tx.account, amt);
-        for (const e of earnList(tx)) inflow(tx, e.point, e.amount, 'earn');
+        for (const e of allEarns(tx)) inflow(tx, e.point, e.amount, 'earn');
         break;
       case 'transfer':
         outflow(tx, tx.from, amt, tx.units != null ? Number(tx.units) : undefined);

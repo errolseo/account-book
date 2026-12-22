@@ -80,7 +80,7 @@ export function earnList(tx: Pick<Tx, 'earn'>): Array<{ point: string; amount: n
   return [];
 }
 
-/** items 필드 → [{item, amount}]. 금액이 문자열이면 계산하고, 줄마다 앱이 모르는 키는 보존한다 */
+/** items 필드 → [{item, amount, discount?, earn?}]. 금액·쿠폰할인이 문자열이면 계산하고, 줄마다 앱이 모르는 키는 보존한다 */
 export function lineList(t: { items?: unknown }): TxLine[] {
   if (!Array.isArray(t.items)) return [];
   return t.items.filter(isObj).map((raw) => {
@@ -92,8 +92,32 @@ export function lineList(t: { items?: unknown }): TxLine[] {
     const line: TxLine = { ...raw, amount: Number(amount) || 0 };
     const item = String(raw.item ?? '').trim();
     if (item) line.item = item; else delete line.item;
+    if (raw.discount == null || raw.discount === '') delete line.discount;
+    else line.discount = amountOf(raw.discount);
     return line;
   });
+}
+
+/** 줄에서 실제로 낸 금액: 할인 전 가격 - 쿠폰할인 */
+export const linePaid = (l: Pick<TxLine, 'amount' | 'discount'>) => l.amount - (Number(l.discount) || 0);
+/** 줄의 적립 [{point, amount}] */
+export const lineEarnList = (l: Pick<TxLine, 'earn'>) => earnList({ earn: l.earn });
+/** 한 줄뿐이어도 내역 줄로 남길 것이 있는 줄 (쿠폰할인·적립) */
+export const lineHasDetail = (l: TxLine) => !!Number(l.discount) || lineEarnList(l).length > 0;
+/** 내역 줄로 나뉜 거래인지: 두 줄 이상이거나, 쿠폰할인·적립이 있는 줄 (시트에서는 칸 대신 자세히 편집으로 고친다) */
+export function isLined(t: { items?: unknown }) {
+  const lines = lineList(t);
+  return lines.length >= 2 || lines.some(lineHasDetail);
+}
+
+/**
+ * 거래 전체의 적립(earn)과 내역 줄마다 적은 적립을 포인트별로 합친 것. 포인트 잔액·환불의 적립 되돌리기·검색이 쓴다.
+ * 적립 자동 계산(결제수단·가게 규칙)과 편집 창의 적립 칸은 거래 전체의 earn 만 본다 (earnList)
+ */
+export function allEarns(t: Pick<Tx, 'earn' | 'items'>): Array<{ point: string; amount: number }> {
+  const sum = new Map<string, number>();
+  for (const e of [...earnList(t), ...lineList(t).flatMap(lineEarnList)]) sum.set(e.point, (sum.get(e.point) || 0) + e.amount);
+  return [...sum].map(([point, amount]) => ({ point, amount }));
 }
 
 /** 내역 이름을 이어 붙인 요약 (목록·검색·표 복사에 쓰인다) */
@@ -102,12 +126,12 @@ export const lineSummary = (lines: Array<{ item?: string }>) => lines.map((l) =>
 /** 내역 줄 합계와 실제 낸 금액의 차이를 맞추는 줄 (영수증에 없는 할인·쿠폰·배송비 등) */
 export const BALANCE_LINE = '할인·배송비 등';
 const usesLines = (t: { type?: unknown }) => { const type = t.type || 'expense'; return type === 'expense' || type === 'income'; };
-const lineTotal = (lines: TxLine[]) => Math.round(lines.reduce((s, l) => s + l.amount, 0));
+const lineTotal = (lines: TxLine[]) => Math.round(lines.reduce((s, l) => s + linePaid(l), 0));
 
 /**
  * 지출·수입의 여러 내역 정리. 금액(실제 낸 돈)이 기준이라 바꾸지 않는다:
- * 줄 합계가 금액과 다르면 차액 줄(BALANCE_LINE)을 맞추고, 금액이 없을 때만 금액 = 줄 합계.
- * 내역 = 실제 줄 이름 요약(차액 줄 제외). 금액과 같은 한 줄뿐이면 보통 거래로 되돌린다
+ * 줄 합계(줄마다 할인 전 가격 - 쿠폰할인)가 금액과 다르면 차액 줄(BALANCE_LINE)을 맞추고, 금액이 없을 때만 금액 = 줄 합계.
+ * 내역 = 실제 줄 이름 요약(차액 줄 제외). 금액과 같은 한 줄뿐이고 쿠폰할인·적립이 없으면 보통 거래로 되돌린다
  */
 function withLines<T extends Record<string, unknown>>(t: T): T {
   if (!Array.isArray(t.items) || !usesLines(t)) return t;
@@ -121,7 +145,7 @@ function withLines<T extends Record<string, unknown>>(t: T): T {
     else if (lines[i].amount + diff) lines[i] = { ...lines[i], amount: lines[i].amount + diff };
     else lines.splice(i, 1);
   }
-  if (lines.length >= 2) {
+  if (lines.length >= 2 || lines.some(lineHasDetail)) {
     out.items = lines;
     if (missing) out.amount = lineTotal(lines);
     out.item = lineSummary(lines.filter((l) => l.item !== BALANCE_LINE)) || undefined;

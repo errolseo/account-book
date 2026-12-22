@@ -19,7 +19,12 @@ export type EarnField = Record<string, number> | Array<{ point?: string; to?: st
 /** 한 거래 안의 내역 한 줄 (영수증의 품목처럼) */
 export interface TxLine {
   item?: string;
+  /** 할인 전 가격 (쿠폰할인이 없으면 낸 금액) */
   amount: number;
+  /** 쿠폰할인 (양수). 줄에서 낸 금액 = amount - discount */
+  discount?: number;
+  /** 이 줄로 받은 적립 {포인트: 적립량}. 거래 전체의 earn 과 따로 적고, 포인트 잔액에는 둘을 합한다 */
+  earn?: EarnField;
   [k: string]: unknown;
 }
 
@@ -36,7 +41,7 @@ export interface Tx {
   store?: string;
   /** 내역. items 가 있으면 내역 이름을 이어 붙인 요약 */
   item?: string;
-  /** 여러 내역 (2줄 이상일 때만 저장) */
+  /** 여러 내역 (2줄 이상이거나 쿠폰할인·적립이 있는 줄일 때만 저장) */
   items?: TxLine[];
   pay?: PayField;
   installments?: number;

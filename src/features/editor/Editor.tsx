@@ -2,6 +2,7 @@
 import { createContext, useContext, useDeferredValue, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { won, num, nowStr, normDate, isObj, same, fmtMD, addDays } from '../../lib/util.ts';
+import { parseAmount } from '../../lib/expr.ts';
 import { txType, catInfo, typeLabel, prettyJSON, lineList, extraKeys, normalizeTx } from '../../lib/model.ts';
 import { resolve, buildLedger, diffLedgers, type DiffLine } from '../../lib/ledger.ts';
 import { lastPay } from '../../lib/infer.ts';
@@ -26,7 +27,7 @@ import { shortLabel } from '../assets/view.ts';
 import {
   MAIN_TYPES, INSTALLMENTS, AMOUNT_LABEL, initDraft, fromDraft, withAutoEarn, amountUnit, amountPreview, safeParse, earnOffRule, payRemainder,
   flowLines, usesLines, parseLines, switchType, storeFill, copyOf, refundDraft, checkJson, shortAfter, instAllowed,
-  type Draft, type LineRow, type FormErr,
+  type Draft, type LineRow, type EarnRow, type FormErr,
 } from './draft.ts';
 
 export interface EditorOptions { type?: string; preset?: Partial<Tx> }
@@ -314,7 +315,7 @@ function JsonPane({ json, setJson }: { json: string; setJson: (v: string) => voi
         />
         <ErrText errs={errs} />
       </Field>
-      <p className="mt-2 text-xs text-ink-2">주요 키: date, type(expense·income·transfer·point·balance·bill), cat, amount, expr, store, item, {'items(여러 내역: [{ "item", "amount" }, …])'}, pay, installments, earn, from, to, account, tags, memo, hidden, refundOf(환불한 원래 결제의 id)</p>
+      <p className="mt-2 text-xs text-ink-2">주요 키: date, type(expense·income·transfer·point·balance·bill), cat, amount, expr, store, item, {'items(여러 내역: [{ "item", "amount"(할인 전 가격), "discount"(쿠폰할인), "earn"(이 줄의 적립) }, …])'}, pay, installments, earn, from, to, account, tags, memo, hidden, refundOf(환불한 원래 결제의 id)</p>
     </>
   );
 }
@@ -470,7 +471,7 @@ function TypeFields({ cfg, d, update, sug, isNew, firstRef }: { cfg: Config; d: 
             placeholder="예: CU"
           />
         </Field>
-        <Lines d={d} update={update} list={itemList} placeholder="예: 삼각김밥" />
+        <Lines cfg={cfg} d={d} update={update} list={itemList} placeholder="예: 삼각김밥" />
         <FieldGroup legend="결제" className={full}>
           {d.pays.map((p, i) => (
             <div key={i} className="flex flex-col gap-1">
@@ -529,7 +530,7 @@ function TypeFields({ cfg, d, update, sug, isNew, firstRef }: { cfg: Config; d: 
       <>
         <Field label="분류"><Select value={d.cat} onChange={(v) => pickCat(v, 'income')} groups={catGroups(cfg, 'income')} placeholder="분류 선택" /></Field>
         <Field label="입금 계좌">{pick('to', (x) => <Select value={d.to} onChange={(v) => update({ to: v })} options={accountOptions(cfg, { includePoints: true })} placeholder="계좌 선택" className={x || undefined} />)}</Field>
-        <Lines d={d} update={update} placeholder="예: 12월 급여" firstRef={firstRef} />
+        <Lines cfg={cfg} d={d} update={update} placeholder="예: 12월 급여" firstRef={firstRef} />
       </>
     );
   }
@@ -587,15 +588,29 @@ const emptyAmountLine = (d: Draft) => {
 const focusLine = (i: number, field: 'item' | 'amount' = 'item') =>
   document.querySelector<HTMLInputElement>(`input[data-line="${i}"][data-field="${field}"]`)?.focus();
 
+/** 칸의 금액 (비었거나 읽을 수 없으면 null) */
+const amountOrNull = (s: string | undefined) => {
+  const p = String(s ?? '').trim() ? parseAmount(String(s)) : null;
+  return p && p.error == null ? p.value : null;
+};
+/** 쿠폰할인이나 적립을 적은 내역 줄 */
+const hasDetail = (l: LineRow) => !!String(l.discount ?? '').trim() || (l.earns ?? []).some((e) => e.point || String(e.amount).trim());
+
 /**
  * 내역 줄: 줄마다 이름과 금액, 총액은 합계. 한 줄로 시작하고 `내역 추가`로 늘린다.
+ * 지출은 `할인·적립`을 누르면 줄마다 아래에 쿠폰할인·적립 칸이 열린다: 줄 금액은 할인 전 가격, 합계는 줄마다 금액 - 쿠폰할인.
  * Enter: 이름 → 금액 → 다음 줄(마지막이면 새 줄). 비어 있는 마지막 줄에서 Enter 는 저장 (Ctrl/⌘+Enter 는 편집기 전체에서).
  */
-function Lines({ d, update, list, placeholder, firstRef }: { d: Draft; update: Update; list?: string; placeholder: string; firstRef?: FirstRef }) {
+function Lines({ cfg, d, update, list, placeholder, firstRef }: { cfg: Config; d: Draft; update: Update; list?: string; placeholder: string; firstRef?: FirstRef }) {
   const { lines, bad, total } = parseLines(d.lines);
   const errs = errsOf(useContext(ErrCtx), 'lines');
   /** 저장하려다 막힌 뒤에는 아직 금액을 안 적은 줄도 표시한다 */
   const invalid = (i: number) => bad.has(i) || errs.some((e) => e.field === `lines.${i}.amount`);
+  const badField = (field: string) => errs.some((e) => e.field === field);
+  const [opened, setOpened] = useState(false);
+  const canDetail = d.type === 'expense';
+  const detail = canDetail && (opened || d.lines.some(hasDetail));
+  const points = cfg.accounts.some((a) => a.kind === 'point');
   const many = d.lines.length > 1;
   const set = (i: number, patch: Partial<LineRow>) => update({ lines: d.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }, { earn: true });
   // 줄을 늘리거나 줄인 뒤 곧바로 커서를 옮기려면 화면에 먼저 반영해야 한다
@@ -629,8 +644,12 @@ function Lines({ d, update, list, placeholder, firstRef }: { d: Draft; update: U
       <ol className="flex flex-col gap-2">
         {d.lines.map((l, i) => {
           const empty = !l.item.trim() && !String(l.amount).trim();
+          const earns = l.earns?.length ? l.earns : [{ point: '', amount: '' }];
+          const setEarn = (j: number, patch: Partial<EarnRow>) => set(i, { earns: earns.map((e, k) => (k === j ? { ...e, ...patch } : e)) });
+          const discount = amountOrNull(l.discount), price = amountOrNull(l.amount);
           return (
-            <li key={i} className="flex items-center gap-2">
+            <li key={i} className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2">
               <Input
                 ref={i === 0 ? firstRef : undefined}
                 data-line={i}
@@ -664,9 +683,51 @@ function Lines({ d, update, list, placeholder, firstRef }: { d: Draft; update: U
                 icon="x"
                 size="sm"
                 label={many ? `내역 ${i + 1} 삭제` : '내역 지우기'}
-                disabled={!many && empty}
+                disabled={!many && empty && !hasDetail(l)}
                 onClick={() => remove(i)}
               />
+              </div>
+              {detail && (
+                <div className="flex flex-wrap items-center gap-2 pl-2">
+                  <span aria-hidden className="text-ink-3">ㄴ</span>
+                  <Input
+                    data-err={`lines.${i}.discount`}
+                    value={l.discount ?? ''}
+                    onValueChange={(v) => set(i, { discount: v })}
+                    inputMode="decimal"
+                    autoComplete="off"
+                    placeholder="쿠폰할인"
+                    aria-label={many ? `내역 ${i + 1} 쿠폰할인` : '내역 쿠폰할인'}
+                    aria-invalid={badField(`lines.${i}.discount`) || undefined}
+                    className="num w-28 text-right aria-invalid:border-crit"
+                  />
+                  {discount != null && price != null && <span className="num text-[13px] text-ink-2">= {num(price - discount)}</span>}
+                  {/* 좁은 화면에서는 적립 칸이 다음 줄로 내려간다 (포인트 이름이 잘리지 않게) */}
+                  {points && earns.map((e, j) => (
+                    <span key={j} className="flex min-w-52 flex-1 items-center gap-2">
+                      <Select
+                        value={e.point}
+                        onChange={(v) => setEarn(j, { point: v })}
+                        options={accountOptions(cfg, { kind: 'point' })}
+                        placeholder="적립 포인트"
+                        aria-label={many ? `내역 ${i + 1} 적립 포인트` : '내역 적립 포인트'}
+                        className={cn('min-w-0 flex-1', badField(`lines.${i}.earns.${j}.point`) && 'border-crit')}
+                      />
+                      <Input
+                        data-err={`lines.${i}.earns.${j}.amount`}
+                        value={e.amount}
+                        onValueChange={(v) => setEarn(j, { amount: v })}
+                        inputMode="decimal"
+                        autoComplete="off"
+                        placeholder="적립"
+                        aria-label={many ? `내역 ${i + 1} 적립량` : '내역 적립량'}
+                        aria-invalid={badField(`lines.${i}.earns.${j}.amount`) || undefined}
+                        className="num w-24 text-right aria-invalid:border-crit"
+                      />
+                    </span>
+                  ))}
+                </div>
+              )}
             </li>
           );
         })}
@@ -674,6 +735,7 @@ function Lines({ d, update, list, placeholder, firstRef }: { d: Draft; update: U
       <ErrText errs={errs} />
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="link" icon="plus" onClick={add}>내역 추가</Button>
+        {canDetail && !detail && <Button variant="link" onClick={() => setOpened(true)}>할인·적립</Button>}
         <span className="flex-1" />
         {many && <span className="text-[13.5px] text-ink-2">합계 <b className="num font-semibold text-ink">{won(total)}</b></span>}
       </div>

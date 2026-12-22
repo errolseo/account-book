@@ -1,6 +1,6 @@
 // 집계·검색: 기간별 지출 합계, 분류/가게/결제수단별, 월별 추이, 월평균, 진행 중인 기간, 검색어 해석
 
-import { txType, payList, earnList, catInfo, extraKeys } from './model.ts';
+import { txType, payList, allEarns, catInfo, extraKeys } from './model.ts';
 import { resolve, entityName, type AccountState, type Ledger } from './ledger.ts';
 import { elapsedOf, previousOf, type Period } from './period.ts';
 import { monthAdd, daysInYm, addDays, normStore } from './util.ts';
@@ -258,7 +258,7 @@ const flat = (v: unknown) => (v == null ? '' : typeof v === 'object' ? JSON.stri
 function haystack(cfg: Config, t: Tx) {
   const { major } = catInfo(cfg, t.cat);
   const pays = payList(t).map((p) => `${p.method} ${entityName(cfg, p.method)}`).join(' ');
-  const earns = earnList(t).map((e) => `${e.point} ${entityName(cfg, e.point)}`).join(' ');
+  const earns = allEarns(t).map((e) => `${e.point} ${entityName(cfg, e.point)}`).join(' ');
   const refs = (['account', 'from', 'to', 'card'] as const).map((k) => (t[k] != null ? `${t[k]} ${entityName(cfg, t[k])}` : '')).join(' ');
   const extra = extraKeys(t).map((k) => `${k} ${flat(t[k])}`).join(' ');
   return [t.store, t.item, t.memo, t.cat, major.name, flat(t.tags), t.expr, pays, earns, refs, extra]
@@ -290,7 +290,7 @@ export function matchTx(cfg: Config, t: Tx, parsed: QueryToken[]) {
 /** 거래가 특정 계좌/카드/포인트와 관련 있는지 */
 export function touches(cfg: Config, t: Tx, id: string) {
   for (const p of payList(t)) if (resolve(cfg, p.method).chain.some((e) => e.id === id)) return true;
-  for (const e of earnList(t)) if (e.point === id || resolve(cfg, e.point).chain.some((x) => x.id === id)) return true;
+  for (const e of allEarns(t)) if (e.point === id || resolve(cfg, e.point).chain.some((x) => x.id === id)) return true;
   for (const k of ['account', 'from', 'to', 'card', 'point'] as const) if (t[k] != null && resolve(cfg, t[k]).chain.some((e) => e.id === id)) return true;
   return false;
 }

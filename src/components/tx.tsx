@@ -1,7 +1,7 @@
 // 거래 표시 조각: 아이콘, 금액, 결제 칩, 목록 한 줄, 달 경계
 import { memo, type ReactNode } from 'react';
 import { num, won, swon, fmtMD, fmtTime, isDataDate } from '../lib/util.ts';
-import { txType, payList, earnList, catInfo, extraKeys, lineList, ACCOUNT_KINDS, CARD_KINDS, UNCAT } from '../lib/model.ts';
+import { txType, payList, allEarns, catInfo, extraKeys, lineList, ACCOUNT_KINDS, CARD_KINDS, UNCAT } from '../lib/model.ts';
 import { resolve, cycleOf, getAccount } from '../lib/ledger.ts';
 import { fmtUnits, fmtUnitsSigned, unitOf, chainText, txTitle } from '../lib/format.ts';
 import type { Config, Entity, Tx } from '../lib/types.ts';
@@ -90,7 +90,7 @@ export function PayChips({ cfg, t }: { cfg: Config; t: Tx }) {
         }
         return <Chip key={i} tone={r.kind === 'point' ? 'point' : r.kind === 'unknown' ? 'warn' : 'default'} title={chainText(cfg, p.method, date)}>{label}</Chip>;
       })}
-      {earnList(t).map((e, i) => {
+      {allEarns(t).map((e, i) => {
         const a = getAccount(cfg, e.point);
         // 환불이 되돌린 적립은 '−50P' (부호를 겹쳐 '+-50P' 로 쓰지 않는다)
         return e.amount < 0

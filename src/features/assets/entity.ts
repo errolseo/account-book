@@ -1,7 +1,7 @@
 // 계좌·카드 편집의 계산: 이름을 바꿔도 이름으로 적은 거래가 그대로 이어지게, 지울 때 참조하는 거래·카드 세기,
 // 다른 계좌·카드가 이미 쓰는 이름 막기
 import { findEntity, resolve } from '../../lib/ledger.ts';
-import { payList, earnList, isPoint } from '../../lib/model.ts';
+import { payList, allEarns, isPoint } from '../../lib/model.ts';
 import type { Card, Config, Entity, Tx } from '../../lib/types.ts';
 import { josa } from '../../lib/util.ts';
 
@@ -48,7 +48,7 @@ export function countRefs(cfg: Config, txs: readonly Tx[], id: string) {
   const hit = (ref: unknown) => findEntity(cfg, ref)?.v.id === id;
   let n = 0;
   for (const t of txs) {
-    if (payList(t).some((p) => hit(p.method)) || earnList(t).some((e) => hit(e.point)) || REF_KEYS.some((k) => hit(t[k]))) n++;
+    if (payList(t).some((p) => hit(p.method)) || allEarns(t).some((e) => hit(e.point)) || REF_KEYS.some((k) => hit(t[k]))) n++;
   }
   return n;
 }

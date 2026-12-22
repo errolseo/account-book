@@ -3,7 +3,7 @@
 // 오류(error): 앱이 잘못 읽거나 버리는 값. 주의(warn): 읽히기는 하지만 확인할 값.
 import { num, isObj, isDataDate, josa } from './util.ts';
 import { parseAmount } from './expr.ts';
-import { TYPE_LABEL, txType, payList, earnList, lineList, catInfo, UNCAT, parseFiles, buildFiles, isDataPath, CONFIG_FILE } from './model.ts';
+import { TYPE_LABEL, txType, payList, earnList, lineList, linePaid, catInfo, UNCAT, parseFiles, buildFiles, isDataPath, CONFIG_FILE } from './model.ts';
 import { findEntity, getAccount, getCard, buildLedger, isCreditCard, billDueGap, inBillWindow, ambiguousKeys, BILL_NOT_CREDIT } from './ledger.ts';
 import type { Config, Tx } from './types.ts';
 
@@ -119,6 +119,13 @@ function checkType(cfg: Config, t: Tx, type: string, sealed: boolean, err: Repor
   if (type === 'expense' || type === 'income') {
     for (const e of earnList(t)) ref('earn', e.point, '', '알 수 없는 포인트');
     for (const e of rawEarns(t.earn)) if (!blank(e.amount) && readable(e.amount) == null) err('earn', `적립 금액을 읽을 수 없습니다: ${show(e.point)} ${show(e.amount)}`);
+    // 내역 줄마다 적은 적립
+    for (const l of Array.isArray(t.items) ? t.items.filter(isObj) : []) {
+      for (const e of rawEarns(l.earn)) {
+        ref('items', e.point, '', '내역 적립의 알 수 없는 포인트');
+        if (!blank(e.amount) && readable(e.amount) == null) err('items', `내역 적립 금액을 읽을 수 없습니다: ${show(e.point)} ${show(e.amount)}`);
+      }
+    }
     if (!blank(t.cat)) {
       const hit = catInfo(cfg, t.cat);
       if (hit.major === UNCAT) warn('cat', `알 수 없는 분류: ${show(t.cat)}`);
@@ -167,7 +174,7 @@ function checkSplit(pay: unknown, total: number | null, err: Report, warn: Repor
   }
 }
 
-/** 여러 내역: 줄 금액은 읽을 수 있어야 하고, 합계가 총액과 다르면 알린다 */
+/** 여러 내역: 줄 금액·쿠폰할인은 읽을 수 있어야 하고, 합계(줄마다 금액 - 쿠폰할인)가 총액과 다르면 알린다 */
 function checkItems(items: unknown, total: number | null, err: Report, warn: Report) {
   if (items == null) return;
   if (!Array.isArray(items)) { warn('items', 'items는 내역 줄의 배열이어야 합니다'); return; }
@@ -178,9 +185,14 @@ function checkItems(items: unknown, total: number | null, err: Report, warn: Rep
       ok = false;
       err('items', !isObj(l) ? `내역 줄이 객체가 아닙니다: ${show(l)}` : a == null ? `내역 금액이 없습니다: ${show(l.item ?? '')}` : `내역 금액을 읽을 수 없습니다: ${show(a)}`);
     }
+    if (isObj(l) && !blank(l.discount)) {
+      const d = readable(l.discount);
+      if (d == null) { ok = false; err('items', `쿠폰할인을 읽을 수 없습니다: ${show(l.item ?? '')} ${show(l.discount)}`); }
+      else if (d < 0) warn('items', `쿠폰할인은 양수로 적습니다 (줄 금액에서 뺌): ${show(l.item ?? '')} ${show(l.discount)}`);
+    }
   }
   if (!ok || total == null || !items.length) return;
-  const sum = lineList({ items }).reduce((s, l) => s + l.amount, 0);
+  const sum = lineList({ items }).reduce((s, l) => s + linePaid(l), 0);
   if (Math.abs(sum - total) > 0.5) warn('items', `내역 합계 ${num(sum)}원이 금액 ${num(total)}원과 다릅니다`);
 }
 
