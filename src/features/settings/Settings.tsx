@@ -1,7 +1,6 @@
 // 설정: GitHub 데이터 저장소 연결, 감춘 내역 암호, 분류 관리, 백업/가져오기, 원본 JSON 편집, 화면
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { won, num, todayStr, isObj, same, josa } from '../../lib/util.ts';
-import { parseAmount } from '../../lib/expr.ts';
+import { num, todayStr, isObj, same, josa } from '../../lib/util.ts';
 import { prettyJSON, normalizeConfig, normPrefix } from '../../lib/model.ts';
 import { merge3 } from '../../lib/merge.ts';
 import { store as dataStore, NeedVaultError, VaultMismatchError, type Problem, type RepoId } from '../../lib/store.ts';
@@ -520,7 +519,6 @@ function CategoriesSection() {
               <div className="flex flex-wrap items-center gap-1.5">
                 <b className="font-semibold">{cat.name}</b>
                 {cat.fixed && <Chip>고정 지출</Chip>}
-                {cat.budget ? <Chip>월 예산 {won(cat.budget)}</Chip> : null}
                 <span className="flex-1" />
                 <IconButton icon="up" size="sm" label="위로" disabled={i === 0} onClick={() => move(cat.name, -1)} />
                 <IconButton icon="down" size="sm" label="아래로" disabled={i === cats.length - 1} onClick={() => move(cat.name, 1)} />
@@ -552,13 +550,12 @@ function MajorDialog({ kind, orig, close }: { kind: Kind; orig: string | null; c
   const isNew = orig == null;
   const [fresh] = useState<Category>(() => ({ name: '', icon: '', color: nextCatColor(store.config[key].map((c) => c.color)), subs: [] }));
   const cat: Category = (isNew ? null : store.config[key].find((c) => c.name === orig)) ?? (isNew ? fresh : { name: orig, subs: [] });
-  const [init] = useState(() => ({ name: cat.name, icon: cat.icon && cat.icon !== '·' ? cat.icon : '', color: (cat.color ?? 0) as CatColor, budget: cat.budget ? String(cat.budget) : '' }));
+  const [init] = useState(() => ({ name: cat.name, icon: cat.icon && cat.icon !== '·' ? cat.icon : '', color: (cat.color ?? 0) as CatColor }));
   const [name, setName] = useState(init.name);
   const [icon, setIcon] = useState(init.icon);
   const [color, setColor] = useState(init.color);
-  const [budget, setBudget] = useState(init.budget);
   const [err, setErr] = useState('');
-  const dirty = name !== init.name || icon !== init.icon || colorKey(color) !== colorKey(init.color) || budget !== init.budget;
+  const dirty = name !== init.name || icon !== init.icon || colorKey(color) !== colorKey(init.color);
   // 다른 대분류가 쓰는 색 (팔레트에 점으로)
   const [used] = useState(() => {
     const m = new Map<string, string[]>();
@@ -571,8 +568,6 @@ function MajorDialog({ kind, orig, close }: { kind: Kind; orig: string | null; c
     if (!n) { setErr('이름을 입력하세요'); return; }
     if (!isNew && !store.config[key].some((c) => c.name === orig)) { setErr(GONE); return; }
     if (store.config[key].some((c) => c.name === n && c.name !== orig)) { setErr('같은 이름의 대분류가 있습니다'); return; }
-    const b = budget.trim() ? parseAmount(budget) : null;
-    if (b && b.error != null) { setErr(`예산: ${b.error}`); return; }
     store.updateConfig((c) => {
       const at = isNew ? -1 : c[key].findIndex((x) => x.name === orig);
       const next: Category = at >= 0 ? c[key][at] : { name: n, subs: [] };
@@ -580,9 +575,6 @@ function MajorDialog({ kind, orig, close }: { kind: Kind; orig: string | null; c
       next.icon = icon.trim() || '·';
       // 색을 바꾸지 않았으면 파일의 값(번호·글자) 그대로
       if (colorKey(color) !== colorKey(init.color) || next.color == null) next.color = color;
-      if (kind === 'expense') {
-        if (b?.value) next.budget = b.value; else delete next.budget;
-      }
       if (at < 0) c[key].push(next);
     }, `분류 ${isNew ? '추가' : '수정'}: ${n}`);
     close();
@@ -606,11 +598,6 @@ function MajorDialog({ kind, orig, close }: { kind: Kind; orig: string | null; c
         <Field label="이름"><Input ref={ref} value={name} onValueChange={setName} placeholder="예: 10. Pet" /></Field>
         <Field label="아이콘 (이모지 한 글자)"><Input value={icon} onValueChange={setIcon} maxLength={4} placeholder="🐶" /></Field>
         <ColorPicker value={color} onChange={setColor} used={used} preview={<Badge color={color}>{icon.trim() || '·'}</Badge>} />
-        {kind === 'expense' && (
-          <>
-            <Field label="월 예산 (선택)"><Input value={budget} onValueChange={setBudget} inputMode="decimal" placeholder="예: 500000" /></Field>
-          </>
-        )}
       </div>
       <FormError>{err}</FormError>
     </Modal>

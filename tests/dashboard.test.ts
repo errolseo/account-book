@@ -75,13 +75,9 @@ test('home: 월평균은 완료된 달만, 처음 지출한 달부터 — 홈 �
   assert.deepEqual(year.avg, { avg: 150000, months: 4, span: 5 });
   assert.deepEqual(month.avg, year.avg);
   assert.deepEqual(monthlyTrend(cfg, txs, '2026-12', '2026-12-21').avg, year.avg); // 통계 연도 보기와 같은 계산
-  // 예산 배수: 연도 보기는 기록을 시작한 8월부터 이번 달까지 5개월, 한 달 보기는 1
-  assert.equal(year.budgetMonths, 5);
-  assert.equal(month.budgetMonths, 1);
   // 기록이 없는 해는 평균이 없다 ('—')
   const past = home(txs, '2025');
   assert.equal(past.avg.avg, null);
-  assert.equal(past.budgetMonths, 1);
 });
 
 test('home: 스파크라인은 이번 달에서 끝난다 (앞으로 올 달을 0으로 그리지 않는다)', () => {

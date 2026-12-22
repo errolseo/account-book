@@ -128,7 +128,7 @@ export interface MonthlyAverage {
   avg: number | null;
   /** 평균에 쓴 완료된 달 수 ('완료된 N개월 평균') */
   months: number;
-  /** 진행 중인 달까지 포함한 달 수 (예산 × 개월 등) */
+  /** 진행 중인 달까지 포함한 달 수 */
   span: number;
 }
 

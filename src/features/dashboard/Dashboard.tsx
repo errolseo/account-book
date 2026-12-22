@@ -14,7 +14,6 @@ import { editTxById, editTx, newTx, openAccount, startDemo } from '../../actions
 import { Card, CardHeader, Tile, Notice, Empty } from '../../components/ui/Card.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { Chip } from '../../components/ui/Chip.tsx';
-import { Meter } from '../../components/ui/Meter.tsx';
 import { Disclosure } from '../../components/ui/Disclosure.tsx';
 import { cn } from '../../components/ui/cn.ts';
 import { ChartCard, Table } from '../../components/ChartCard.tsx';
@@ -59,8 +58,6 @@ export function homeData(cfg: Config, txs: Tx[], L: Ledger, period: Period) {
     ...st, today, series, avg, unpaid, flows, recent, majors,
     /** 스파크라인: 이번 달까지 (앞으로 올 달은 0이 아니라 아직 없는 달) */
     spark: series.filter((r) => r.ym <= curYm).map((r) => r.total),
-    /** 예산 배수: 한 달 예산 × (한 달이면 1, 연도면 기록을 시작한 달부터 이번 달까지) */
-    budgetMonths: period.isYear ? Math.max(1, avg.span) : 1,
   };
 }
 
@@ -81,7 +78,7 @@ export function Dashboard() {
     );
   }
 
-  const { A, P, prev, planned, el, compare, series, avg, today, unpaid, flows, recent, majors, spark, budgetMonths } = d;
+  const { A, P, prev, planned, el, compare, series, avg, today, unpaid, flows, recent, majors, spark } = d;
   const unit = period.isYear ? '이 해' : '이 달';
 
   // 히어로: 오늘까지의 지출, 오늘 뒤 날짜는 예정 칩, 비교 기간에 기록이 있을 때만 비교
@@ -140,8 +137,6 @@ export function Dashboard() {
   );
   const majorLine = (m: MajorRow) => {
     const dd = m.total - m.prev;
-    const budget = (Number(m.major.budget) || 0) * budgetMonths; // 예산은 한 달 기준
-    const used = budget ? m.total / budget : 0;
     return (
       <span className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
         <Badge size="sm" color={m.major.color ?? 0}>{m.major.icon || '·'}</Badge>
@@ -153,14 +148,6 @@ export function Dashboard() {
           <b className={cn('num font-bold', !m.count && 'text-ink-2')}>{won(m.total)}</b>
           {compare && <small className={cn('num text-[12px]', dd > 0 ? 'text-crit-ink' : 'text-good-ink')}>{dd > 0 ? '▲' : dd < 0 ? '▼' : ''} {compact(Math.abs(dd))}</small>}
         </span>
-        {budget > 0 && (
-          <span className="col-span-2 col-start-2 flex flex-col gap-1">
-            <Meter value={Math.min(100, used * 100)} tone={used > 1 ? 'crit' : used > 0.85 ? 'warn' : 'accent'} label={`${m.major.name} 예산 사용률`} />
-            <small className={cn('flex items-center gap-1 text-[12px]', used > 1 ? 'font-semibold text-crit-ink' : 'text-ink-2')}>
-              {used > 1 ? <><Icon name="alert" className="size-3.5" />예산 초과 {won(m.total - budget)}</> : `예산 ${won(budget)} 중 ${pct(used)}`}
-            </small>
-          </span>
-        )}
       </span>
     );
   };

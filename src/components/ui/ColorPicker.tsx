@@ -126,7 +126,6 @@ export function ColorPicker({ value, onChange, used, preview, legend = '색' }: 
         {preview && <span className="ml-auto flex items-center gap-2">{preview}</span>}
       </div>
       {bad && <p className="mt-1.5 text-[13px] text-crit-ink">#RRGGBB 형식으로 적어 주세요 (예: #3A7BD5)</p>}
-      {used && used.size > 0 && <p className="mt-1.5 text-[12.5px] text-ink-3">점이 찍힌 색은 다른 대분류가 쓰고 있어요</p>}
     </fieldset>
   );
 }

@@ -66,7 +66,6 @@ export interface Category {
   /** 팔레트 번호(0~17) 또는 '#rrggbb' */
   color?: number | string;
   subs: string[];
-  budget?: number;
   fixed?: boolean;
   [k: string]: unknown;
 }
