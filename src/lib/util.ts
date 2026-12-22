@@ -120,6 +120,16 @@ export function parseDateInput(input: unknown, opts: { now?: string; year?: stri
   if (!date) return null;
   return hh == null ? date : `${date} ${pad(hh)}:${pad(mi!)}`;
 }
+/**
+ * 날짜 칸에 적은 글자 → 'YYYY-MM-DD HH:MM' (시각을 안 쓰면 'YYYY-MM-DD'). 읽을 수 없으면 null.
+ * 파일 형식(2026-12-17 12:47 · 2026.12.17 · ISO 시각)은 normDate 로, 그 밖은 시트의 날짜 칸과 같이 읽는다
+ * ('어제 21:30', '15:30', '12-17 9:05'. 연도 없는 날짜는 오늘부터 두 달 뒤까지 중 가장 가까운 지난 날)
+ */
+export function readDateText(input: unknown, now = nowStr()): string | null {
+  const exact = normDate(input);
+  if (isDataDate(exact)) return exact;
+  return parseDateInput(input, { now, latest: addMonthsDate(now.slice(0, 10), 2) });
+}
 /** 표 칸에 보여 줄 날짜: 같은 해면 연도를 뺀다 ('12-17 12:47') */
 export const fmtCellDate = (date: string | undefined, year: string) => (date && year && date.startsWith(`${year}-`) ? date.slice(5) : date || '');
 export const parseYmd = (s: string): [number, number, number] => [+s.slice(0, 4), +s.slice(5, 7), +s.slice(8, 10)];

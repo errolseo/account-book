@@ -1,6 +1,6 @@
 // 자산 대화상자: 계좌 상세(잔액 추이·변동 내역), 잔액 설정, 청구서 상세, 계좌·포인트 편집, 카드·결제수단 편집
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { won, num, sum, fmtMD, nowStr, randomId, same, josa } from '../../lib/util.ts';
+import { won, num, sum, fmtMD, nowStr, readDateText, randomId, same, josa } from '../../lib/util.ts';
 import { parseAmount } from '../../lib/expr.ts';
 import { ACCOUNT_KINDS, CARD_KINDS } from '../../lib/model.ts';
 import { cycleText, getAccount, type HistoryEntry, type LedgerEvent, type Statement, type StatementStatus } from '../../lib/ledger.ts';
@@ -227,7 +227,8 @@ export function setBalance(accountId: string) {
 }
 function BalanceDialog({ a, close }: { a: Account; close: () => void }) {
   const s = store.ledger.accounts.get(a.id);
-  const [init] = useState(() => ({ bal: s?.anchored ? String(Math.round(s.current)) : '', at: nowStr().replace(' ', 'T') }));
+  // 기준 시각은 24시간제 글자 'YYYY-MM-DD HH:MM' (브라우저의 날짜 칸은 오전·오후로 나뉘어 고치기 불편)
+  const [init] = useState(() => ({ bal: s?.anchored ? String(Math.round(s.current)) : '', at: nowStr() }));
   const [bal, setBal] = useState(init.bal);
   const [at, setAt] = useState(init.at);
   const [err, setErr] = useState('');
@@ -235,10 +236,12 @@ function BalanceDialog({ a, close }: { a: Account; close: () => void }) {
   const submit = async () => {
     const p = parseAmount(bal);
     if (p.error != null) { setErr(p.error); return; }
-    // 날짜 칸을 비우면 날짜 없는 잔액이 되어 장부가 건너뛴다 (저장했다고 알리고 아무것도 바뀌지 않음)
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(at)) { setErr('기준 시각을 입력하세요'); return; }
+    // 시트의 날짜 칸과 같이 읽는다 ('어제 21:00', '12-20 9:05', '15:30' 도). 시각까지 있어야 그 시각의 잔액
+    // (비우거나 날짜만이면 저장하지 않는다: 날짜 없는 잔액은 장부가 건너뛴다)
+    const date = readDateText(at);
+    if (!date || date.length < 16) { setErr('기준 시각을 날짜와 시각까지 적어 주세요 (예: 2026-12-22 14:30)'); return; }
     try {
-      await store.saveTx({ type: 'balance', date: at.replace('T', ' ').slice(0, 16), account: a.id, balance: p.value });
+      await store.saveTx({ type: 'balance', date, account: a.id, balance: p.value });
     } catch (e) { setErr((e as Error).message); return; }
     toast(`${a.name} 잔액을 설정했습니다`);
     close();
@@ -255,7 +258,7 @@ function BalanceDialog({ a, close }: { a: Account; close: () => void }) {
       <p className="mb-3 text-[13px] text-ink-2">은행 앱 등에서 확인한 <b className="text-ink">지금 이 시각</b>의 실제 잔액을 입력하세요. 이후 기록되는 거래로 잔액이 계산되고, 카드대금은 결제일에 자동으로 빠집니다.</p>
       <div className="flex flex-col gap-3">
         <Field label={`현재 잔액 (${unitOf(a)})`}><Input ref={ref} inputMode="decimal" value={bal} onValueChange={setBal} placeholder="0" onFocus={(e) => e.currentTarget.select()} /></Field>
-        <Field label="기준 시각"><Input type="datetime-local" value={at} onValueChange={setAt} /></Field>
+        <Field label="기준 시각"><Input value={at} onValueChange={setAt} placeholder="2026-12-22 14:30" autoComplete="off" spellCheck={false} className="num" /></Field>
       </div>
       {s?.anchored && <p className="mt-3 text-[13px] text-ink-2">앱이 계산한 현재 잔액: {fmtUnits(a, s.current)}</p>}
       <FormError>{err}</FormError>

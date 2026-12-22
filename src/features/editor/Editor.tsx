@@ -331,7 +331,6 @@ function FormPane({ cfg, d, update, sug, firstRef, isNew, flow }: {
   const pl = lined ? parseLines(d.lines) : null;
   // 식·단위로 적은 금액은 읽은 값을 보여 준다 ('120만' = 1,200,000원)
   const preview = lined ? null : amountPreview(d.amount, unit);
-  const dateValue = `${String(d.date).replace(' ', 'T').slice(0, 16)}${String(d.date).length === 10 ? 'T00:00' : ''}`;
   const extra = extraKeys(d.base);
   const errs = useContext(ErrCtx);
   const amountErrs = errsOf(errs, 'amount');
@@ -375,7 +374,8 @@ function FormPane({ cfg, d, update, sug, firstRef, isNew, flow }: {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="날짜" className="sm:col-span-2">
-          <Input type="datetime-local" value={dateValue} onValueChange={(v) => update({ date: v, dateOnly: false })} data-err="date" aria-invalid={dateErrs.length > 0 || undefined} className={INVALID} />
+          {/* 24시간제 글자 칸 (브라우저의 날짜 칸은 오전·오후로 나뉘어 고치기 불편). 시트처럼 '어제 21:30'도 읽는다 */}
+          <Input value={String(d.date)} onValueChange={(v) => update({ date: v, dateOnly: false })} placeholder="2026-12-22 14:30" autoComplete="off" spellCheck={false} data-err="date" aria-invalid={dateErrs.length > 0 || undefined} className={cn('num', INVALID)} />
           <ErrText errs={dateErrs} />
         </Field>
         <TypeFields cfg={cfg} d={d} update={update} sug={sug} isNew={isNew} firstRef={firstRef} />

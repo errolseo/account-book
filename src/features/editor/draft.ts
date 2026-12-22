@@ -2,7 +2,7 @@
 //
 // 저장은 불러온 문서(base)에서 시작해 입력 화면이 다루는 키만 다시 쓴다. 화면에 없는 키
 // (내역 줄·결제의 추가 키, 수입의 가게·적립, 이체의 units 등)는 그대로 남는다.
-import { num, nowStr, normDate, clone, isObj, same } from '../../lib/util.ts';
+import { num, nowStr, readDateText, isDataDate, clone, isObj, same } from '../../lib/util.ts';
 import { parseAmount, type AmountResult } from '../../lib/expr.ts';
 import { txType, payList, earnList, canonicalTx, lineList, lineSummary, catInfo, normalizeTx } from '../../lib/model.ts';
 import { resolve, getAccount, getCard, earnFor, earnIsAuto, findEntity, refundEarn, isCreditCard, BILL_NOT_CREDIT, type DiffLine } from '../../lib/ledger.ts';
@@ -341,10 +341,12 @@ export function fromDraft(cfg: Config, d: Draft): { tx: Tx; errors: FormErr[]; t
   const tx = clone(d.base);
   for (const k of [...COMMON_KEYS, ...owned(txType(d.base)), ...owned(d.type)]) delete tx[k];
   if (d.id) tx.id = d.id;
-  let date = normDate(String(d.date).replace('T', ' '));
+  // 날짜 칸은 24시간제 글자: 파일 형식 그대로 또는 시트처럼 ('어제 21:30', '12-20 9:05')
+  const rawDate = String(d.date).trim();
+  let date = readDateText(rawDate) ?? rawDate;
   if (d.dateOnly && date.endsWith(' 00:00')) date = date.slice(0, 10);
   tx.date = date;
-  if (!/^\d{4}-\d{2}-\d{2}/.test(date)) err('date', '날짜를 확인하세요');
+  if (!isDataDate(date)) err('date', '날짜를 확인하세요 (예: 2026-12-22 14:30, 어제 21:30)');
   if (d.type !== 'expense') tx.type = d.type;
   const pl = usesLines(d) ? parseLines(d.lines) : null;
   const pa: AmountResult = pl
