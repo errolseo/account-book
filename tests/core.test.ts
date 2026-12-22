@@ -150,7 +150,6 @@ test('analytics: 집계와 검색어', () => {
   ];
   const a = aggregate(cfg, txs, { from: '2026-12-01', to: '2026-12-31' });
   assert.equal(a.total, 40000);
-  assert.equal(a.fixed, 30000);
   assert.equal(a.income, 500000);
   const q = (s) => txs.filter((t) => matchTx(cfg, t, parseQuery(s))).map((t) => t.id);
   assert.deepEqual(q('cu'), ['1']);

@@ -13,7 +13,7 @@ import { Button, IconButton } from '../../components/ui/Button.tsx';
 import { Field, Input, Textarea, Checkbox } from '../../components/ui/Field.tsx';
 import { Select } from '../../components/ui/Select.tsx';
 import { Segmented } from '../../components/ui/Segmented.tsx';
-import { Chip, ChipButton } from '../../components/ui/Chip.tsx';
+import { ChipButton } from '../../components/ui/Chip.tsx';
 import { Modal, FormError, confirmDialog, askPassword } from '../../components/ui/Modal.tsx';
 import { openOverlay } from '../../components/ui/overlay.tsx';
 import { toast } from '../../components/ui/Toast.tsx';
@@ -518,7 +518,6 @@ function CategoriesSection() {
             <div className="flex min-w-0 flex-1 flex-col gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <b className="font-semibold">{cat.name}</b>
-                {cat.fixed && <Chip>고정 지출</Chip>}
                 <span className="flex-1" />
                 <IconButton icon="up" size="sm" label="위로" disabled={i === 0} onClick={() => move(cat.name, -1)} />
                 <IconButton icon="down" size="sm" label="아래로" disabled={i === cats.length - 1} onClick={() => move(cat.name, 1)} />

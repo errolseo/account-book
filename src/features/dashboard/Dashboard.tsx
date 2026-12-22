@@ -114,7 +114,6 @@ export function Dashboard() {
     period.isYear
       ? { label: '월평균', value: avg.avg != null ? won(avg.avg) : '—', sub: avg.avg != null ? `완료된 ${avg.months}개월 평균` : '' }
       : { label: '일평균', value: el.days ? won(A.total / el.days) : '—', sub: el.days ? `${el.days}일 기준` : '' },
-    cfg.categories.some((c) => c.fixed) ? { label: '고정 지출', value: won(A.fixed), sub: A.total ? `지출의 ${pct(A.fixed / A.total)}` : '' } : null,
     cfg.cards.some((c) => c.kind !== 'debit' && c.kind !== 'pay') ? {
       label: '다음 카드 결제', value: nextDue ? won(nextSum) : '없음',
       sub: nextDue ? `${fmtMD(nextDue)} · ${dday(nextDue, today)}${outstanding !== nextSum ? ` · 미결제 총 ${compact(outstanding)}` : ''}` : '등록된 카드 청구 없음',

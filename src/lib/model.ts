@@ -170,7 +170,7 @@ export function defaultConfig(): Config {
     categories: [
       { name: '1. Food', icon: '🍚', color: 1, subs: ['식품', '외식', '회사', '아침', '간식', '음료', '과일', '유제품', '즉석밥'] },
       { name: '2. Goods', icon: '🧺', color: 2, subs: ['생활잡화', '생활용품', '주방용품', '세탁용품', '샤워용품', '생활가전'] },
-      { name: '3. Fixed', icon: '🏠', color: 3, fixed: true, subs: ['월세', '관리', '전기', '가스', '통신', '보험', '구독', '대중교통'] },
+      { name: '3. Fixed', icon: '🏠', color: 3, subs: ['월세', '관리', '전기', '가스', '통신', '보험', '구독', '대중교통'] },
       { name: '4. Medical', icon: '💊', color: 4, subs: ['병원', '조제약', '상비약', '영양제'] },
       { name: '5. Travel', icon: '✈️', color: 5, subs: ['항공', '호텔', '해외교통', '해외 식음료', '여행'] },
       { name: '6. Fashion', icon: '👕', color: 6, subs: ['의류', '신발', '잡화', '세탁'] },

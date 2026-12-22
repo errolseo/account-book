@@ -27,7 +27,6 @@ export interface Aggregate {
   incomeCount: number;
   hiddenTotal: number;
   pointPaid: number;
-  fixed: number;
   byMajor: Map<string, MajorAgg>;
   byDay: Map<string, number>;
   byStore: Map<string, number>;
@@ -65,7 +64,7 @@ function storeTotals() {
 /** 기간 내 지출/수입 집계. from/to 는 'YYYY-MM-DD' (포함) */
 export function aggregate(cfg: Config, txs: Tx[], { from, to }: { from?: string; to?: string } = {}): Aggregate {
   const r: Aggregate = {
-    total: 0, count: 0, income: 0, incomeCount: 0, hiddenTotal: 0, pointPaid: 0, fixed: 0,
+    total: 0, count: 0, income: 0, incomeCount: 0, hiddenTotal: 0, pointPaid: 0,
     byMajor: new Map(), byDay: new Map(), byStore: new Map(), bySub: new Map(), byMethod: new Map(),
   };
   const fill = refundFill(txs), stores = storeTotals();
@@ -81,7 +80,6 @@ export function aggregate(cfg: Config, txs: Tx[], { from, to }: { from?: string;
     if (t.hidden) r.hiddenTotal += amt;
     const { cat, store } = fill(t);
     const { major, sub } = catInfo(cfg, cat);
-    if (major.fixed) r.fixed += amt;
     let M = r.byMajor.get(major.name);
     if (!M) r.byMajor.set(major.name, (M = { major, total: 0, count: 0, subs: new Map() }));
     M.total += amt;
