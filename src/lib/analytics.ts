@@ -1,11 +1,23 @@
-// 집계·검색: 기간별 지출 합계, 분류/가게/결제수단별, 월별 추이, 검색어 해석
+// 집계·검색: 기간별 지출 합계, 분류/가게/결제수단별, 월별 추이, 월평균, 진행 중인 기간, 검색어 해석
 
 import { txType, payList, earnList, catInfo, extraKeys } from './model.ts';
 import { resolve, entityName, type AccountState, type Ledger } from './ledger.ts';
-import { monthAdd } from './util.ts';
+import { elapsedOf, previousOf, type Period } from './period.ts';
+import { monthAdd, daysInYm, addDays, normStore } from './util.ts';
 import type { Account, Category, Config, Tx } from './types.ts';
 
 const add = <K>(m: Map<K, number>, k: K, v: number) => m.set(k, (m.get(k) || 0) + v);
+
+/** 환불(refundOf)이 분류·가게를 비워 두면 원래 거래(txs 에서 찾음)의 것을 쓴다 → t 의 { cat, store } */
+function refundFill(txs: Tx[]) {
+  let byId: Map<string, Tx> | null = null;
+  return (t: Tx): Pick<Tx, 'cat' | 'store'> => {
+    if (t.refundOf == null || t.refundOf === '' || (t.cat && t.store)) return t;
+    byId ??= new Map(txs.map((x) => [x.id, x]));
+    const o = byId.get(String(t.refundOf));
+    return o ? { cat: t.cat || o.cat, store: t.store || o.store } : t;
+  };
+}
 
 export interface MajorAgg { major: Category; total: number; count: number; subs: Map<string, number> }
 export interface Aggregate {
@@ -23,12 +35,40 @@ export interface Aggregate {
   byMethod: Map<string, number>;
 }
 
+/**
+ * 가게별 합계: 이름을 normStore 로 묶고('스타벅스'·'스타벅스 역삼점'·'(주)스타벅스'), 가장 많이 쓴 표기로 보인다
+ * (같은 횟수면 먼저 나온 표기). 글자·숫자가 없는 이름은 그대로 따로
+ */
+function storeTotals() {
+  const groups = new Map<string, { total: number; names: Map<string, number> }>(), keys = new Map<string, string>();
+  return {
+    add(store: string, amt: number) {
+      let k = keys.get(store);
+      if (k == null) keys.set(store, (k = normStore(store) || store));
+      let g = groups.get(k);
+      if (!g) groups.set(k, (g = { total: 0, names: new Map() }));
+      g.total += amt;
+      add(g.names, store, 1);
+    },
+    done() {
+      const out = new Map<string, number>();
+      for (const g of groups.values()) {
+        let name = '', n = 0;
+        for (const [s, c] of g.names) if (c > n) [name, n] = [s, c];
+        add(out, name, g.total);
+      }
+      return out;
+    },
+  };
+}
+
 /** 기간 내 지출/수입 집계. from/to 는 'YYYY-MM-DD' (포함) */
 export function aggregate(cfg: Config, txs: Tx[], { from, to }: { from?: string; to?: string } = {}): Aggregate {
   const r: Aggregate = {
     total: 0, count: 0, income: 0, incomeCount: 0, hiddenTotal: 0, pointPaid: 0, fixed: 0,
     byMajor: new Map(), byDay: new Map(), byStore: new Map(), bySub: new Map(), byMethod: new Map(),
   };
+  const fill = refundFill(txs), stores = storeTotals();
   for (const t of txs) {
     const d = (t.date || '').slice(0, 10);
     if ((from && d < from) || (to && d > to)) continue;
@@ -39,7 +79,8 @@ export function aggregate(cfg: Config, txs: Tx[], { from, to }: { from?: string;
     r.total += amt;
     r.count++;
     if (t.hidden) r.hiddenTotal += amt;
-    const { major, sub } = catInfo(cfg, t.cat);
+    const { cat, store } = fill(t);
+    const { major, sub } = catInfo(cfg, cat);
     if (major.fixed) r.fixed += amt;
     let M = r.byMajor.get(major.name);
     if (!M) r.byMajor.set(major.name, (M = { major, total: 0, count: 0, subs: new Map() }));
@@ -48,7 +89,7 @@ export function aggregate(cfg: Config, txs: Tx[], { from, to }: { from?: string;
     add(M.subs, sub || '(소분류 없음)', amt);
     add(r.bySub, sub || major.name, amt);
     add(r.byDay, d, amt);
-    if (t.store) add(r.byStore, t.store, amt);
+    if (store) stores.add(String(store), amt);
     const pays = payList(t);
     if (!pays.length) add(r.byMethod, '결제수단 미지정', amt);
     for (const p of pays) {
@@ -57,6 +98,7 @@ export function aggregate(cfg: Config, txs: Tx[], { from, to }: { from?: string;
       if (res.kind === 'point') r.pointPaid += p.amount;
     }
   }
+  r.byStore = stores.done();
   return r;
 }
 
@@ -68,6 +110,7 @@ export function monthlySeries(cfg: Config, txs: Tx[], endYm: string, n = 12): Mo
   for (let i = n - 1; i >= 0; i--) months.push(monthAdd(endYm, -i));
   const idx = new Map(months.map((m, i) => [m, i]));
   const rows: MonthRow[] = months.map((ym) => ({ ym, total: 0, count: 0, byMajor: new Map() }));
+  const fill = refundFill(txs);
   for (const t of txs) {
     if (txType(t) !== 'expense') continue;
     const i = idx.get((t.date || '').slice(0, 7));
@@ -75,27 +118,114 @@ export function monthlySeries(cfg: Config, txs: Tx[], endYm: string, n = 12): Mo
     const amt = Number(t.amount) || 0;
     rows[i].total += amt;
     rows[i].count++;
-    add(rows[i].byMajor, catInfo(cfg, t.cat).major.name, amt);
+    add(rows[i].byMajor, catInfo(cfg, fill(t).cat).major.name, amt);
   }
   return rows;
 }
 
-export interface PointFlow { account: Account; state: AccountState | undefined; earned: number; used: number; rate: number }
+export interface MonthlyAverage {
+  /** 완료된 달의 평균 (완료된 달이 없으면 null) */
+  avg: number | null;
+  /** 평균에 쓴 완료된 달 수 ('완료된 N개월 평균') */
+  months: number;
+  /** 진행 중인 달까지 포함한 달 수 (예산 × 개월 등) */
+  span: number;
+}
 
-/** 포인트 계좌별 기간 내 적립/사용 (장부 이벤트 기준) */
+/**
+ * 월평균: 완료된 달만 평균한다 (진행 중인 달·앞으로 올 달 제외). 기록이 시작되기 전의 달은 빼고,
+ * 그 뒤로 지출이 없던 달은 0으로 센다. since: 기록 시작일 — 없으면 series 에서 처음 지출이 있는 달부터.
+ * 홈 타일·홈 월별 차트 평균선·통계 타일이 모두 이것을 쓴다.
+ */
+export function monthlyAverage(series: Array<Pick<MonthRow, 'ym' | 'total' | 'count'>>, today: string, since?: string): MonthlyAverage {
+  const cur = today.slice(0, 7);
+  const first = since ? since.slice(0, 7) : series.find((r) => r.count > 0)?.ym;
+  let total = 0, months = 0, span = 0;
+  if (first) {
+    for (const r of series) {
+      if (r.ym < first || r.ym > cur) continue;
+      span++;
+      if (r.ym < cur) { months++; total += r.total; }
+    }
+  }
+  return { avg: months ? total / months : null, months, span };
+}
+
+export interface DayRow { date: string; total: number; count: number; byMajor: Map<string, number> }
+
+/** 한 달의 일별 지출 [{date, total, byMajor}] (monthlySeries 와 같은 기준) */
+export function dailySeries(cfg: Config, txs: Tx[], ym: string): DayRow[] {
+  const days = daysInYm(ym);
+  const rows: DayRow[] = Array.from({ length: days }, (_, i) => ({ date: `${ym}-${String(i + 1).padStart(2, '0')}`, total: 0, count: 0, byMajor: new Map() }));
+  const fill = refundFill(txs);
+  for (const t of txs) {
+    if (txType(t) !== 'expense' || !(t.date || '').startsWith(ym)) continue;
+    const row = rows[+(t.date || '').slice(8, 10) - 1];
+    if (!row) continue;
+    const amt = Number(t.amount) || 0;
+    row.total += amt;
+    row.count++;
+    add(row.byMajor, catInfo(cfg, fill(t).cat).major.name, amt);
+  }
+  return rows;
+}
+
+export interface PeriodStats {
+  el: ReturnType<typeof elapsedOf>;
+  /** 기간 시작 ~ 오늘까지 (지난 기간이면 기간 끝까지, 아직 안 온 기간이면 비어 있음) */
+  A: Aggregate;
+  /** 기간 안에서 오늘 이후 날짜의 기록 (예정) */
+  planned: Aggregate;
+  /** 비교 기간(지난달·작년, 진행 중이면 같은 날까지)과 그 집계 */
+  prev: { from: string; to: string; label: string };
+  P: Aggregate;
+  /** 비교를 보여 줄지: 기간이 시작됐고 비교 기간에 지출이 있을 때만 (아니면 '—') */
+  compare: boolean;
+}
+
+/** 보는 기간의 합계·비교를 오늘 기준으로 나눈다 (홈·통계 공용). today: 'YYYY-MM-DD' */
+export function periodStats(cfg: Config, txs: Tx[], period: Period, today: string): PeriodStats {
+  const el = elapsedOf(period, today);
+  const A = aggregate(cfg, el.future ? [] : txs, { from: period.from, to: el.current ? today : period.to });
+  const planned = aggregate(cfg, el.current || el.future ? txs : [], { from: el.current ? addDays(today, 1) : period.from, to: period.to });
+  const prev = previousOf(period, today);
+  const P = aggregate(cfg, txs, prev);
+  return { el, A, planned, prev, P, compare: !el.future && P.total > 0 };
+}
+
+export interface PointFlow {
+  account: Account;
+  state: AccountState | undefined;
+  /** 적립 (환불로 되돌린 적립은 뺀다: 기간에 따라 음수일 수 있다) */
+  earned: number;
+  /** 포인트로 낸 양 (환불로 돌려받은 만큼 뺀다) */
+  used: number;
+  /** 이체(포인트 전환·충전)로 늘거나 준 양 (부호 있음) — 적립·사용이 아니다 */
+  converted: number;
+  rate: number;
+}
+
+/**
+ * 포인트 계좌별 기간 내 적립/사용/전환 (장부 이벤트 기준). 부호가 아니라 출처로 나눈다:
+ * 적립 칸(earn)은 적립, 결제 칸(pay)은 사용 — 환불의 적립 되돌리기·포인트 결제 환불은 그만큼 줄인다.
+ * 출처가 없는 변동(포인트 내역 type point, 포인트로 받은 수입)은 늘면 적립, 줄면 사용·소멸
+ */
 export function pointFlows(cfg: Config, ledger: Ledger, { from, to }: { from?: string; to?: string } = {}): PointFlow[] {
   const out: PointFlow[] = [];
   for (const a of cfg.accounts) {
     if (a.kind !== 'point') continue;
     const st = ledger.accounts.get(a.id);
-    let earned = 0, used = 0;
+    let earned = 0, used = 0, converted = 0;
     for (const h of st?.history || []) {
       if (h.anchor != null) continue;
       const d = h.at.slice(0, 10);
       if ((from && d < from) || (to && d > to)) continue;
-      if (h.delta > 0) earned += h.delta; else used -= h.delta;
+      if (h.tx && txType(h.tx) === 'transfer') converted += h.delta;
+      else if (h.role === 'earn') earned += h.delta;
+      else if (h.role === 'pay') used -= h.delta;
+      else if (h.delta > 0) earned += h.delta; else used -= h.delta;
     }
-    out.push({ account: a, state: st, earned, used, rate: Number(a.rate) || 1 });
+    out.push({ account: a, state: st, earned, used, converted, rate: Number(a.rate) || 1 });
   }
   return out;
 }
@@ -162,7 +292,7 @@ export function matchTx(cfg: Config, t: Tx, parsed: QueryToken[]) {
 /** 거래가 특정 계좌/카드/포인트와 관련 있는지 */
 export function touches(cfg: Config, t: Tx, id: string) {
   for (const p of payList(t)) if (resolve(cfg, p.method).chain.some((e) => e.id === id)) return true;
-  for (const e of earnList(t)) if (e.point === id) return true;
+  for (const e of earnList(t)) if (e.point === id || resolve(cfg, e.point).chain.some((x) => x.id === id)) return true;
   for (const k of ['account', 'from', 'to', 'card', 'point'] as const) if (t[k] != null && resolve(cfg, t[k]).chain.some((e) => e.id === id)) return true;
   return false;
 }

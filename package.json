@@ -4,7 +4,7 @@
   "type": "module",
   "description": "JSON 기반 개인 가계부 (Vite + React, GitHub Pages)",
   "engines": {
-    "node": ">=20.19"
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,8 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
-    "data:write": "node tools/run.mjs tools/write_data.ts"
+    "data:write": "node tools/run.mjs tools/write_data.ts",
+    "data:check": "node tools/run.mjs tools/check_data.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.10.0",

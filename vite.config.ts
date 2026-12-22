@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 // 배포본에만 CSP 를 넣는다. 개발 서버는 HMR 때문에 인라인 스크립트와 웹소켓이 필요하다.
-// 토큰이 있는 페이지라 외부 스크립트를 막고, 통신은 api.github.com 으로만 허용한다.
+// 토큰이 있는 페이지라 외부 스크립트를 막고, 통신은 api.github.com (데이터 저장소)으로만 허용한다.
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",

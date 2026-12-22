@@ -5,6 +5,7 @@
   분류  : 1행에 대분류 이름, 그 아래 열마다 소분류
   데이터: 날짜 | 비용 | 분류 | 정렬 | 내역(=소분류) | 상세 내역("[가게] 내용")
   비밀  : 날짜 | 비용 | 내역 | 상세 내역  → 감춘 내역(hidden)으로 변환
+  날짜는 앱과 같이 'YYYY-MM-DD HH:MM', 시각이 없거나 00:00 이면 'YYYY-MM-DD' 로 쓴다.
 
 만드는 파일 (기본 import/ 폴더, 공개 저장소에서는 .gitignore 로 제외됨)
   bundle.json : {"config": ..., "txs": [...]}  일반 내역 + 분류
@@ -14,7 +15,7 @@
 
 사용법
   python3 tools/xlsx_to_json.py "2026 가계부.xlsx"
-  node tools/write_data.mjs import/bundle.json data      # 데이터 저장소 파일 생성 (선택)
+  npm run data:write -- import/bundle.json --out data   # 데이터 저장소 파일 생성 (선택)
 
 openpyxl 이 필요하다: pip install openpyxl
 """
@@ -25,6 +26,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 
 try:
@@ -36,6 +38,8 @@ ICONS = [('food', '🍚'), ('good', '🧺'), ('fix', '🏠'), ('medic', '💊'),
          ('fashion', '👕'), ('beauty', '💄'), ('date', '💕'), ('etc', '📦')]
 ARITH = re.compile(r'^[0-9+\-*/().,\s%]+$')
 STORE = re.compile(r'^\s*\[([^\]]*)\]\s*(.*)$', re.S)
+# 2026-12-17, 2026.12.17, 2026/12/17 (+ 선택: ' 13:05', 'T13:05:59'). 그 뒤의 글자는 무시한다.
+DATE = re.compile(r'^(\d{4})[-./](\d{1,2})[-./](\d{1,2})\.?(?:[ T]+(\d{1,2}):(\d{2})(?::\d{2})?)?')
 
 
 def js_round(x):
@@ -43,16 +47,56 @@ def js_round(x):
     return int(math.floor(x + 0.5))
 
 
-def fmt_date(v):
+def fmt_date(v, where):
+    """날짜 칸 → 'YYYY-MM-DD HH:MM', 시각이 없거나 00:00 이면 'YYYY-MM-DD' (앱과 같은 형식).
+
+    엑셀 날짜 칸은 시각이 없어도 00:00 으로 읽히므로 00:00 은 '시각 없음'으로 본다.
+    """
     if isinstance(v, dt.datetime):
-        return v.strftime('%Y-%m-%d %H:%M')
+        return v.strftime('%Y-%m-%d' if (v.hour, v.minute) == (0, 0) else '%Y-%m-%d %H:%M')
     if isinstance(v, dt.date):
-        return v.strftime('%Y-%m-%d') + ' 00:00'
+        return v.strftime('%Y-%m-%d')
     s = str(v or '').strip()
-    m = re.match(r'^(\d{4})[-./](\d{1,2})[-./](\d{1,2})', s)
-    if not m:
-        raise ValueError(f'날짜를 해석할 수 없습니다: {s!r}')
-    return f'{m[1]}-{int(m[2]):02d}-{int(m[3]):02d} 00:00'
+    m = DATE.match(s)
+    try:
+        if not m:
+            raise ValueError
+        day = dt.date(int(m[1]), int(m[2]), int(m[3])).isoformat()
+        if m[4] is None or (int(m[4]), int(m[5])) == (0, 0):
+            return day
+        return f'{day} {dt.time(int(m[4]), int(m[5])):%H:%M}'
+    except ValueError:
+        raise ValueError(f'{where}: 날짜를 해석할 수 없습니다 ({s!r})') from None
+
+
+def id_date(v, date):
+    """id 를 만들 때 쓰는 예전 날짜 형식 ('YYYY-MM-DD HH:MM', 글자 칸은 시각을 버리고 00:00).
+
+    예전 변환과 같은 id 가 나와야 다시 변환해 가져와도 같은 내역으로 알아보고 중복되지 않는다.
+    """
+    return date if isinstance(v, dt.datetime) and len(date) > 10 else date[:10] + ' 00:00'
+
+
+def unignored(paths, root=None):
+    """paths 중 이 (공개) 저장소 안에 있으면서 .gitignore 되지 않은 것 (저장소 기준 경로). git 밖이면 빈 목록."""
+    if root is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        try:
+            root = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=here,
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return []
+    root = os.path.realpath(root)
+    rel = [os.path.relpath(os.path.realpath(p), root) for p in paths]
+    rel = [r.replace(os.sep, '/') for r in rel if r != '..' and not r.startswith('..' + os.sep) and not os.path.isabs(r)]
+    if not rel:
+        return []
+    res = subprocess.run(['git', 'check-ignore', '-z', '--stdin'], cwd=root, input='\0'.join(rel),
+                         capture_output=True, text=True)
+    if res.returncode not in (0, 1):  # 확인하지 못하면 막는다
+        return rel
+    ignored = set(res.stdout.split('\0'))
+    return [r for r in rel if r not in ignored]
 
 
 def split_detail(text):
@@ -136,6 +180,8 @@ def main():
     ap.add_argument('--data-sheet', default='데이터')
     ap.add_argument('--hidden-sheet', default='비밀', help='감춘 내역으로 옮길 시트 (없으면 건너뜀)')
     ap.add_argument('--hidden-cat', default='온라인', help='감춘 내역에 붙일 소분류 (기본: 온라인)')
+    ap.add_argument('--allow-unignored', action='store_true',
+                    help='이 저장소 안의 .gitignore 되지 않은 폴더에도 쓴다 (커밋하면 개인 데이터가 공개됨)')
     args = ap.parse_args()
 
     wb = openpyxl.load_workbook(args.xlsx, data_only=False)
@@ -168,8 +214,8 @@ def main():
                 sub_major[sub] = target
                 added_subs.append(f'{major}/{sub}')
         store, item = split_detail(wsv.cell(r, col['상세 내역']).value)
-        date = fmt_date(d)
-        t = {'id': make_id('x', f'{date}|{amount}|{sub}|{store}|{item}', seen), 'date': date}
+        date = fmt_date(d, where)
+        t = {'id': make_id('x', f'{id_date(d, date)}|{amount}|{sub}|{store}|{item}', seen), 'date': date}
         if sub:
             t['cat'] = sub
         t['amount'] = amount
@@ -192,12 +238,13 @@ def main():
             a_raw = hs.cell(r, hcol['비용']).value
             if d is None and a_raw is None:
                 continue
-            amount, expr = amount_of(a_raw, hsv.cell(r, hcol['비용']).value, f'{args.hidden_sheet}!{r}행')
+            where = f'{args.hidden_sheet}!{r}행'
+            amount, expr = amount_of(a_raw, hsv.cell(r, hcol['비용']).value, where)
             label = str(hsv.cell(r, hcol['내역']).value or '').strip() if '내역' in hcol else ''
             store, item = split_detail(hsv.cell(r, hcol['상세 내역']).value if '상세 내역' in hcol else '')
             store = store or label or None
-            date = fmt_date(d)
-            t = {'id': make_id('h', f'{date}|{amount}|{store}|{item}', seen), 'date': date, 'hidden': True, 'cat': args.hidden_cat, 'amount': amount}
+            date = fmt_date(d, where)
+            t = {'id': make_id('h', f'{id_date(d, date)}|{amount}|{store}|{item}', seen), 'date': date, 'hidden': True, 'cat': args.hidden_cat, 'amount': amount}
             if expr:
                 t['expr'] = expr
             if store:
@@ -216,8 +263,13 @@ def main():
         'cards': [],
     }
 
+    bundle_path, hidden_path = os.path.join(args.out, 'bundle.json'), os.path.join(args.out, 'hidden.json')
+    exposed = unignored([bundle_path] + ([hidden_path] if hidden else []))
+    if exposed and not args.allow_unignored:
+        sys.exit('이 공개 저장소 안의 .gitignore 되지 않은 곳이라 쓰지 않습니다 (커밋하면 개인 데이터가 공개됩니다):\n'
+                 + ''.join(f'  {p}\n' for p in exposed)
+                 + '기본 폴더(import/)에 쓰거나, 정말 여기에 쓰려면 --allow-unignored 를 붙이세요.')
     os.makedirs(args.out, exist_ok=True)
-    bundle_path = os.path.join(args.out, 'bundle.json')
     with open(bundle_path, 'w', encoding='utf-8') as f:
         json.dump({'config': config, 'txs': txs}, f, ensure_ascii=False, indent=1)
         f.write('\n')
@@ -229,7 +281,6 @@ def main():
     if added_subs:
         print('  분류 시트에 없던 소분류를 추가함:', ', '.join(added_subs))
     if hidden:
-        hidden_path = os.path.join(args.out, 'hidden.json')
         fd = os.open(hidden_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump({'txs': hidden}, f, ensure_ascii=False, indent=1)

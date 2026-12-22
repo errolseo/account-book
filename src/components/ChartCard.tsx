@@ -34,7 +34,10 @@ export function Table({ cols, rows, className }: { cols: Col[]; rows: Array<{ ke
   );
 }
 
-/** 차트 카드. table 을 주면 오른쪽 위에 '표' 전환 버튼이 생기고, 고른 보기는 기억된다 */
+/**
+ * 차트 카드. table 을 주면 오른쪽 위에 '표' 전환 버튼이 생기고, 고른 보기는 기억된다.
+ * 보여 줄 줄이 없으면 table 을 주지 않는다 (버튼이 빠져도 제목 줄 높이는 그대로).
+ */
 export function ChartCard({ id, title, sub, extra, chart, table, className }: {
   id: string; title: ReactNode; sub?: ReactNode; extra?: ReactNode; chart: ReactNode; table?: ReactNode; className?: string;
 }) {
@@ -43,6 +46,7 @@ export function ChartCard({ id, title, sub, extra, chart, table, className }: {
   return (
     <Card className={className}>
       <CardHeader
+        className="[&>h3]:min-h-7"
         title={title}
         sub={sub}
         actions={(

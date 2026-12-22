@@ -13,48 +13,64 @@
   --surface-3: #e9e9e6;
   --ink: #191919;
   --ink-2: #666666;
-  --ink-3: #8b8b8b;
+  --ink-3: #6f6f6f; /* 작은 회색 글자: surface·surface-2·plane 위 4.5:1 이상 */
   --grid: #e7e7e7;
   --axis: #c2c2c2;
   --line: rgba(11, 11, 11, .10);
   --accent: #257de0;
   --accent-ink: #1b64be;
   --accent-wash: #eaf3fe;
+  --accent-fill: #1e74d5; /* 흰 글자를 올리는 채움(주 버튼·개수 배지): 같은 색상, 흰 글자 4.5:1 이상 */
+  --accent-hover: #1b64be; /* 주 버튼 hover: 흰 글자 4.5:1 이상 */
   --good: #0aac23;
   --good-ink: #006c10;
   --warn: #fbb315;
   --crit: #dc3c3d;
+  --crit-fill: #d83a3b; /* 흰 글자를 올리는 채움(위험 버튼): 같은 색상, 흰 글자 4.5:1 이상 */
   --crit-ink: #c22b2c;
   --hidden-tone: #6a4ce2;
   --c0: #9e9e9e; --c1: #257de0; --c2: #f47230; --c3: #00b894; --c4: #f2a600;
   --c5: #ee7fac; --c6: #008a17; --c7: #6a4ce2; --c8: #ec4647;
   --h0: #f1f1ef; --h1: #cce3fd; --h2: #9dc8f7; --h3: #6aabf1; --h4: #338ced; --h5: #1b64be;
   --topbar-h: 3.5rem;
+  --scroll-thumb: #ddecfd; --scroll-thumb-hover: #c4dffb;
   --shadow-pop: 0 20px 60px rgba(0, 0, 0, .18);
+  --scrim: rgba(0, 0, 0, .3); /* 대화상자 뒤 배경 */
+  /* 알림(토스트)은 바탕과 반대 색: 라이트에서는 어두운 상자 */
+  --toast-bg: #191919; --toast-ink: #ffffff; --toast-accent: #9dc8f7; --toast-hover: rgba(255, 255, 255, .12);
+  --toast-crit: #ff8a8a; --toast-warn: #fbb315;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
     color-scheme: dark;
     --plane: #0b0b0b; --surface: #191919; --surface-2: #212121; --surface-3: #2b2b2b;
-    --ink: #efefef; --ink-2: #9c9c9c; --ink-3: #777777; --grid: #303030; --axis: #474747; --line: rgba(255, 255, 255, .10);
-    --accent: #338ced; --accent-ink: #6aabf1; --accent-wash: #152739;
+    --ink: #efefef; --ink-2: #9c9c9c; --ink-3: #8a8a8a; --grid: #303030; --axis: #474747; --line: rgba(255, 255, 255, .10);
+    --accent: #338ced; --accent-ink: #6aabf1; --accent-wash: #152739; --accent-fill: #1373dc; --accent-hover: #1167c5;
     --good-ink: #53c556; --crit-ink: #eb6263; --hidden-tone: #9887ef;
     --c0: #6f6f6f; --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05;
     --c5: #e24d8b; --c6: #0aac23; --c7: #9887ef; --c8: #eb6263;
     --h0: #202020; --h1: #0e3d7e; --h2: #1757ac; --h3: #2370cd; --h4: #338ced; --h5: #84b9f3;
+    --scroll-thumb: #22476e; --scroll-thumb-hover: #2d6198;
     --shadow-pop: 0 20px 60px rgba(0, 0, 0, .6);
+    --scrim: rgba(0, 0, 0, .6);
+    --toast-bg: #efefef; --toast-ink: #191919; --toast-accent: #1b64be; --toast-hover: rgba(0, 0, 0, .08);
+    --toast-crit: #c22b2c; --toast-warn: #a86b00;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --plane: #0b0b0b; --surface: #191919; --surface-2: #212121; --surface-3: #2b2b2b;
-  --ink: #efefef; --ink-2: #9c9c9c; --ink-3: #777777; --grid: #303030; --axis: #474747; --line: rgba(255, 255, 255, .10);
-  --accent: #338ced; --accent-ink: #6aabf1; --accent-wash: #152739;
+  --ink: #efefef; --ink-2: #9c9c9c; --ink-3: #8a8a8a; --grid: #303030; --axis: #474747; --line: rgba(255, 255, 255, .10);
+  --accent: #338ced; --accent-ink: #6aabf1; --accent-wash: #152739; --accent-fill: #1373dc; --accent-hover: #1167c5;
   --good-ink: #53c556; --crit-ink: #eb6263; --hidden-tone: #9887ef;
   --c0: #6f6f6f; --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05;
   --c5: #e24d8b; --c6: #0aac23; --c7: #9887ef; --c8: #eb6263;
   --h0: #202020; --h1: #0e3d7e; --h2: #1757ac; --h3: #2370cd; --h4: #338ced; --h5: #84b9f3;
+  --scroll-thumb: #22476e; --scroll-thumb-hover: #2d6198;
   --shadow-pop: 0 20px 60px rgba(0, 0, 0, .6);
+  --scrim: rgba(0, 0, 0, .6);
+  --toast-bg: #efefef; --toast-ink: #191919; --toast-accent: #1b64be; --toast-hover: rgba(0, 0, 0, .08);
+  --toast-crit: #c22b2c; --toast-warn: #a86b00;
 }
 
 /* 사이드 메뉴가 보이는 넓이 (그보다 좁으면 아래 탭바) */
@@ -76,10 +92,13 @@
   --color-accent: var(--accent);
   --color-accent-ink: var(--accent-ink);
   --color-accent-wash: var(--accent-wash);
+  --color-accent-fill: var(--accent-fill);
+  --color-accent-hover: var(--accent-hover);
   --color-good: var(--good);
   --color-good-ink: var(--good-ink);
   --color-warn: var(--warn);
   --color-crit: var(--crit);
+  --color-crit-fill: var(--crit-fill);
   --color-crit-ink: var(--crit-ink);
   --color-hidden: var(--hidden-tone);
   --color-h0: var(--h0);
@@ -107,10 +126,38 @@
   code { @apply font-mono bg-surface-2 rounded-[5px] px-[.35em] py-[.1em] text-[.88em]; }
   kbd { @apply font-mono text-[11px] px-1.5 py-px rounded-[5px] bg-surface-2 border border-line; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* 자동완성(datalist) 칸의 ▼ 표시는 숨긴다. 글자를 넣으면 제안 목록이 뜬다 (시트와 같게) */
+  input[list]::-webkit-calendar-picker-indicator { display: none; }
   ::selection { background: color-mix(in srgb, var(--accent) 25%, transparent); }
 }
 
+/*
+ * 스크롤바. 마우스를 쓰는 화면에서는 페이지의 기본 스크롤바를 숨기고, 내용 위에 겹쳐 뜨는 막대(PageScrollbar)를 대신 그린다.
+ * 기본 스크롤바는 자리를 차지해서 스크롤이 생기는 순간 화면을 옆으로 밀어내기 때문이다.
+ * 안쪽 스크롤 영역(편집 창 등)은 기본 스크롤바에 색만 입힌다. 터치 화면의 스크롤바는 원래 겹쳐 뜨므로 그대로 둔다.
+ * Chrome은 scrollbar-color가 있으면 ::-webkit-scrollbar를 무시하므로, scrollbar-color는 Firefox에만 준다.
+ */
+@media (hover: hover) and (pointer: fine) {
+  html { scrollbar-width: none; }
+  html::-webkit-scrollbar { display: none; }
+  /* 바탕(트랙)은 칠하지 않고 손잡이만 그린다. 테두리는 투명하게 두어 손잡이를 가늘게 */
+  ::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { min-height: 36px; border: 3px solid transparent; border-radius: 999px; background: var(--scroll-thumb) padding-box; }
+  ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background: var(--scroll-thumb-hover) padding-box; }
+  ::-webkit-scrollbar-button { display: none; }
+}
+@supports not selector(::-webkit-scrollbar) {
+  html { scrollbar-color: var(--scroll-thumb) transparent; }
+}
+
 @utility num { font-variant-numeric: tabular-nums; }
+/* 물결 가로줄 (내역 연간 보기의 달 경계). 물결 모양은 mask로 남기고 색은 배경색으로 칠해 다크 모드를 따른다 */
+@utility wavy-rule {
+  height: 6px;
+  background: var(--axis);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6'%3E%3Cpath d='M0 3Q3 0 6 3T12 3' fill='none' stroke='%23000' stroke-width='1.3'/%3E%3C/svg%3E") repeat-x left center / 12px 6px;
+}
 @utility card-surface {
   background: var(--surface);
   border-radius: var(--radius-card);

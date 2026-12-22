@@ -3,7 +3,7 @@
 // - 키는 사용자가 입력한 암호에서 PBKDF2-SHA256(기본 60만 회)으로 매번 유도한다.
 // - 코드·저장소에는 salt 와 검증용 암호문(check)만 저장된다. 암호/키는 어디에도 저장하지 않는다.
 // - 각 감춘 내역은 AES-GCM(256bit, 매번 새 IV)으로 암호화되어 "enc" 필드에 들어간다.
-//   기본값: 날짜·금액·결제수단은 평문으로 남겨 잔액/카드대금 계산이 맞도록 하고,
+//   기본값: 날짜·금액·결제수단(과 환불의 원래 거래 id)은 평문으로 남겨 잔액/카드대금 계산이 맞도록 하고,
 //   분류·가게·내역·메모·태그·추가 필드만 암호화. (sealAmounts: true 면 금액·결제수단까지 암호화)
 import type { Tx, Vault } from './types.ts';
 
@@ -65,14 +65,19 @@ export async function openVault(vault: Vault, password: string) {
   return key;
 }
 
-// 감춘 내역에서 평문으로 남기는 키 (잔액 계산용)
-const PLAIN_FINANCE = ['id', 'date', 'type', 'hidden', 'amount', 'pay', 'installments', 'earn',
-  'account', 'from', 'to', 'toAmount', 'card', 'balance', 'units'];
-const PLAIN_MIN = ['id', 'date', 'hidden'];
+// 감춘 내역에서 평문으로 남기는 키 (잔액 계산용). refundOf: 잠긴 채로도 환불이 원래 할부를 취소하도록
+export const PLAIN_FINANCE = ['id', 'date', 'type', 'hidden', 'amount', 'pay', 'installments', 'earn',
+  'account', 'from', 'to', 'toAmount', 'card', 'balance', 'units', 'refundOf'];
+export const PLAIN_MIN = ['id', 'date', 'hidden'];
+/** 이 금고가 평문으로 남기는 키 (sealAmounts 면 id·날짜만) */
+export const plainKeys = (vault: Partial<Vault> | null | undefined) => (vault?.sealAmounts ? PLAIN_MIN : PLAIN_FINANCE);
 
-/** 평문 거래 → 암호화된 문서 */
-export async function seal(key: CryptoKey, tx: Tx, vault: Partial<Vault> = {}): Promise<Tx> {
-  const keep = vault.sealAmounts ? PLAIN_MIN : PLAIN_FINANCE;
+/** 금고가 같은지 비교하는 표식 (salt·검증문·반복 횟수. sealAmounts 는 키와 무관) */
+export const vaultId = (v: Partial<Vault> | null | undefined) => (v?.salt ? `${v.salt}|${v.check}|${v.iter}` : null);
+
+/** 평문 거래 → 암호화된 문서 + 암호화한 부분(secret). secret 은 메모리에만 둔다 */
+export async function sealParts(key: CryptoKey, tx: Tx, vault: Partial<Vault> = {}) {
+  const keep = plainKeys(vault);
   const pub: Record<string, unknown> = {}, secret: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(tx)) {
     if (k === 'enc') continue;
@@ -80,13 +85,29 @@ export async function seal(key: CryptoKey, tx: Tx, vault: Partial<Vault> = {}): 
   }
   pub.hidden = true;
   pub.enc = await encryptJSON(key, secret);
-  return pub as Tx;
+  return { doc: pub as Tx, secret };
+}
+
+/** 평문 거래 → 암호화된 문서 */
+export async function seal(key: CryptoKey, tx: Tx, vault: Partial<Vault> = {}): Promise<Tx> {
+  return (await sealParts(key, tx, vault)).doc;
+}
+
+/** enc → 암호화했던 부분 (키가 다르면 예외) */
+export async function openSecret(key: CryptoKey, enc: string): Promise<Record<string, unknown>> {
+  const s = await decryptJSON(key, enc);
+  if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error('감춘 내역 형식 오류');
+  return s as Record<string, unknown>;
+}
+
+/** 지금 문서의 평문 부분 + 암호화했던 부분 → 평문 거래. 평문 부분을 밖에서 고쳤으면 고친 값이 보인다 */
+export function compose(doc: Tx, secret: Record<string, unknown>): Tx {
+  const { enc: _enc, ...pub } = doc;
+  return { ...pub, ...secret, id: pub.id, hidden: true } as Tx;
 }
 
 /** 암호화된 문서 → 평문 거래 */
 export async function unseal(key: CryptoKey, doc: Tx): Promise<Tx> {
   if (!doc.enc) return doc;
-  const secret = (await decryptJSON(key, doc.enc)) as Record<string, unknown>;
-  const { enc: _enc, ...pub } = doc;
-  return { ...pub, ...secret, id: pub.id, hidden: true } as Tx;
+  return compose(doc, await openSecret(key, doc.enc));
 }

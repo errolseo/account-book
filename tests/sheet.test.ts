@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { parseDateInput, fmtCellDate } from '../src/lib/util.ts';
 import { defaultConfig, normalizeConfig } from '../src/lib/model.ts';
 import { earnFor } from '../src/lib/ledger.ts';
-import { parseTSV, isMultiCell, guessMapping, rowsToTxs, dupKey, splitDetail } from '../src/lib/paste.ts';
-import { draftToTx, applyCell } from '../src/lib/sheet.ts';
+import { parseTSV, isMultiCell, guessMapping, rowsToTxs, dupKey, splitDetail, findDups } from '../src/lib/paste.ts';
+import { draftToTx, applyCell, fillDraft } from '../src/lib/sheet.ts';
 
 const NOW = '2026-12-21 09:30';
 const cfg = normalizeConfig({
@@ -76,6 +76,14 @@ test('earnFor: 카드 체인 적립 + 가게 적립, 포인트·모르는 결제
   assert.deepEqual(earnFor(cfg, [{ method: 'cvs-pt', amount: 1000 }], '', 1000), []);
   assert.deepEqual(earnFor(cfg, [{ method: '모르는카드', amount: 1000 }], '', 1000), []);
   assert.deepEqual(m(earnFor(cfg, [], 'gs25', 5000)), { 'cvs-pt': 50 });
+  // 가게 적립도 포인트로 낸 부분은 빼고: 1,900 중 1,800 을 포인트로 → 100원분만
+  assert.deepEqual(m(earnFor(cfg, [{ method: 'cvs-pt', amount: 1800 }, { method: 'cash', amount: 100 }], 'CU', 1900)), { 'cvs-pt': 1 });
+  assert.deepEqual(earnFor(cfg, [{ method: 'cvs-pt', amount: 1900 }], 'CU', 1900), []);
+  // 가게 이름은 글자 일부가 아니라 이름(앞부분)·낱말로 맞춘다
+  assert.deepEqual(m(earnFor(cfg, [{ method: 'card-a', amount: 10000 }], 'SECURITY 주차장', 10000)), { 'card-pt': 50 });
+  assert.deepEqual(m(earnFor(cfg, [], 'CU역삼점', 1000)), { 'cvs-pt': 10 });
+  assert.deepEqual(m(earnFor(cfg, [], '편의점 CU', 1000)), { 'cvs-pt': 10 });
+  assert.deepEqual(m(earnFor(cfg, [], 'ＧＳ２５ 강남점', 1000)), { 'cvs-pt': 10 }, '전각 글자도 같은 이름');
 });
 
 test('guessMapping: 가계부 엑셀 양식(머리글 있음)', () => {
@@ -180,6 +188,10 @@ test('applyCell: 칸 하나 고치기', () => {
   assert.equal(amt.expr, '12000+8000');
   assert.deepEqual(amt.earn, { 'card-pt': 100 }, '규칙대로 계산된 적립은 함께 바뀐다');
   assert.deepEqual(ap('amount', '20000', { ...t0, earn: { 'card-pt': 77 } }).tx.earn, { 'card-pt': 77 }, '직접 고친 적립은 그대로');
+  // 편집 창과 같은 판단(earnIsAuto): 포인트 이름이나 목록으로 적은 규칙대로의 적립도 자동
+  assert.deepEqual(ap('amount', '20000', { ...t0, earn: { '카드 포인트': 50 } }).tx.earn, { 'card-pt': 100 });
+  assert.deepEqual(ap('amount', '20000', { ...t0, earn: [{ point: 'card-pt', amount: 50 }] }).tx.earn, { 'card-pt': 100 });
+  assert.equal(ap('amount', '20000', { ...t0, earn: undefined }).tx.earn, undefined, '적립이 없던 예전 기록은 그대로');
   assert.ok(ap('amount', '').error);
   assert.ok(ap('amount', 'abc').error);
   assert.deepEqual(ap('pay', '간편결제 A').tx.earn, { 'pay-pt': 100, 'card-pt': 50 });
@@ -202,4 +214,73 @@ test('applyCell: 칸 하나 고치기', () => {
   assert.equal(back.pay, 'main');
   assert.equal(back.to, undefined);
   assert.equal(ap('pay', '현금', inc).tx.to, 'cash', '수입의 결제 칸은 입금 계좌');
+});
+
+test('fillDraft: 추가할 때 가게 기록으로 빈 분류를 채우고, 보이지 않는 결제수단은 늘 다시 정한다 (tx-ui#4)', () => {
+  const hist = [
+    { id: 'h1', date: '2026-12-01 08:10', store: 'CU', cat: '간식', amount: 1500, pay: 'pay-a' },
+    { id: 'h2', date: '2026-12-05 08:10', store: 'CU', cat: '간식', amount: 1500, pay: 'pay-a' },
+    { id: 'h3', date: '2026-12-20 12:00', store: '식당', cat: '외식', amount: 9000, pay: 'card-a' },
+    { id: 'h4', date: '2026-12-19 12:00', store: '식당', cat: '외식', amount: 8000, pay: 'card-a' },
+    { id: 'h5', date: '2026-12-10', type: 'income', store: '회사', cat: '급여', amount: 3000000, to: 'main' },
+  ];
+  const d = (o) => ({ date: '', amount: '1500', cat: '', store: '', item: '', pay: '', memo: '', ...o });
+  const fill = (o, h = hist) => { const r = fillDraft(cfg, h, d(o)); return [r.cat, r.pay]; };
+  // (a) 가게 칸에서 바로 Enter: 지금은 가장 최근 결제수단(card-a)에 분류 없이 저장된다
+  assert.deepEqual(fill({ store: 'CU' }), ['간식', 'pay-a']);
+  const tx = draftToTx(cfg, fillDraft(cfg, hist, d({ store: 'CU' })), { month: '2026-12', now: NOW }).tx;
+  assert.equal(tx.pay, 'pay-a');
+  assert.equal(tx.cat, '간식');
+  // (b) 내역 칸의 '[CU] 우유': 가게가 draftToTx 에서야 나뉘어 기록을 못 쓰던 경우
+  assert.deepEqual(fill({ item: '[CU] 우유' }), ['간식', 'pay-a']);
+  // (c) 자동 채움 뒤 가게를 바꾸고 Enter: 앞 가게의 결제수단이 남지 않는다
+  assert.deepEqual(fill({ store: '식당', amount: '9000', pay: 'pay-a' }), ['외식', 'card-a']);
+  assert.deepEqual(fill({ store: '새 가게', pay: 'pay-a' }), ['', 'card-a'], '기록 없는 가게는 가장 최근 결제수단');
+  // 적은 분류는 그대로, 가게 표기가 조금 달라도 같은 가게
+  assert.deepEqual(fill({ store: 'cu 역삼점', cat: '아침' }), ['아침', 'pay-a']);
+  // 수입: 분류나 가게 기록이 수입이면 입금 계좌
+  assert.deepEqual(fill({ store: '회사', amount: '3000000' }), ['급여', 'main']);
+  assert.deepEqual(fill({ cat: '급여', amount: '3000000' }), ['급여', 'main']);
+  const inc = draftToTx(cfg, fillDraft(cfg, hist, d({ store: '회사', amount: '3000000' })), { month: '2026-12', now: NOW }).tx;
+  assert.equal(inc.type, 'income');
+  assert.equal(inc.to, 'main');
+  assert.deepEqual(fill({ store: 'CU' }, []), ['', '']);
+  const kept = fillDraft(cfg, hist, d({ date: '17', store: 'CU', item: '우유', memo: 'm' }));
+  assert.deepEqual([kept.date, kept.amount, kept.store, kept.item, kept.memo], ['17', '1500', 'CU', '우유', 'm']);
+});
+
+test('findDups: 붙여넣은 줄 중 이미 있는 내역과 같아 보이는 줄 (ledger-analytics#2, tx-ui#3)', () => {
+  const existing = [
+    { id: 'e1', date: '2026-12-16', item: '버스', cat: '대중교통', amount: 1450, pay: 'card-a' },
+    { id: 'e2', date: '2026-12-17 08:42', store: '스타벅스 역삼점', cat: '음료', amount: 4500, pay: 'card-a' },
+    { id: 'e3', date: '2026-12-18', store: '마트', cat: '식품', amount: 12000 },
+  ];
+  const map = ['date', 'amount', 'cat', 'store', 'item'];
+  let n = 0;
+  const { txs } = rowsToTxs(cfg, [
+    ['2026-12-16', '1450', '대중교통', '', '버스'],
+    ['2026-12-16', '1450', '대중교통', '', '버스'],
+    ['2026-12-17', '4500', '외식', '스타벅스', '커피'],
+    ['2026-12-18', '12000', '식품', '편의점', '장보기'],
+  ], map, { year: '2026', month: '2026-12', now: NOW, newId: () => `p${++n}` });
+  // 예전 방식(dupKey 집합): 같은 버스비 두 줄을 모두 버리고, 시각·분류·지점명이 다른 스타벅스는 놓친다
+  const keys = new Set(existing.map(dupKey));
+  assert.deepEqual(txs.filter((t) => keys.has(dupKey(t))).map((t) => t.id), ['p1', 'p2']);
+  const dups = findDups(cfg, existing, txs);
+  assert.deepEqual([...dups.keys()], ['p1', 'p3'], '버스는 한 줄만, 스타벅스는 같은 거래, 가게가 다른 12,000원은 다른 거래');
+  assert.equal(dups.get('p1')[0].id, 'e1');
+  assert.equal(dups.get('p3')[0].id, 'e2');
+});
+
+test('rowsToTxs: 기록(history)을 주면 빈 분류를 같은 가게·내역의 기록으로 채운다', () => {
+  const history = [
+    { id: 'h1', date: '2026-12-01', store: 'CU', cat: '간식', amount: 1500, pay: 'pay-a' },
+    { id: 'h2', date: '2026-12-02', store: '회사', type: 'income', cat: '급여', amount: 3000000, to: 'main' },
+  ];
+  const map = ['date', 'amount', 'cat', 'store', 'item'];
+  const rows = [['2026-12-19', '1500', '', 'CU 역삼점', '우유'], ['2026-12-20', '3000000', '', '회사', '월급'], ['2026-12-20', '500', '외식', 'CU', '']];
+  const opts = { year: '2026', month: '2026-12', now: NOW, newId: () => 'x' };
+  assert.deepEqual(rowsToTxs(cfg, rows, map, opts).txs.map((t) => t.cat), [undefined, undefined, '외식'], '기록을 안 주면 그대로');
+  const r = rowsToTxs(cfg, rows, map, { ...opts, history }).txs;
+  assert.deepEqual(r.map((t) => [t.cat, t.type, t.pay]), [['간식', undefined, undefined], ['급여', 'income', undefined], ['외식', undefined, undefined]], '결제수단은 추측하지 않는다');
 });

@@ -6,9 +6,51 @@ import/
 *.local.json
 hidden*.json
 
+# 데이터 저장소 모양의 파일(config.json, tx/연도.json, 변환 결과)도 여기에는 두지 않습니다.
+# (src/features/tx/ 같은 코드 폴더에는 .json 이 없어 걸리지 않습니다. 가짜 데이터가 필요하면 !경로 로 예외를 두세요.)
+config.json
+bundle*.json
+**/tx/*.json
+
+# 카드·은행 명세서, 내보낸 내역, 저장한 메일
+*.csv
+*.tsv
+*.pdf
+*.ofx
+*.qfx
+*.qif
+*.xlsm
+*.xlsb
+*.ods
+*.eml
+*.mbox
+*.msg
+*.mht
+*.mhtml
+*.zip
+statements/
+mail/
+# HTML 보안메일 명세서. *.html 은 앱의 index.html 이 있어 통째로 막지 않습니다.
+*명세서*
+*[Ss]tatement*.htm*
+
+# 토큰·비밀 값 (GitHub 토큰, API 인증 파일, 브라우저 네트워크 기록)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.token
+*token*.json
+*token*.txt
+credentials*.json
+client_secret*.json
+*.har
+
 node_modules/
 .DS_Store
 Thumbs.db
 dist/
 .serena/
 *.tsbuildinfo
+__pycache__/

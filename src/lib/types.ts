@@ -16,16 +16,28 @@ export interface PayEntry {
 /** earn 필드: {포인트: 적립량} 맵 또는 목록 */
 export type EarnField = Record<string, number> | Array<{ point?: string; to?: string; method?: string; amount?: number; units?: number }>;
 
+/** 한 거래 안의 내역 한 줄 (영수증의 품목처럼) */
+export interface TxLine {
+  item?: string;
+  amount: number;
+  [k: string]: unknown;
+}
+
 export interface Tx {
   id: string;
+  /** 'YYYY-MM-DD' 또는 'YYYY-MM-DD HH:MM' (한국 시간) */
   date?: string;
   type?: TxType | string;
   hidden?: boolean;
   cat?: string;
+  /** 실제 낸 금액 (기준). items 합계와 다르면 차액 줄이 붙는다. 없으면 items 합계 */
   amount?: number;
   expr?: string;
   store?: string;
+  /** 내역. items 가 있으면 내역 이름을 이어 붙인 요약 */
   item?: string;
+  /** 여러 내역 (2줄 이상일 때만 저장) */
+  items?: TxLine[];
   pay?: PayField;
   installments?: number;
   earn?: EarnField;
@@ -39,6 +51,8 @@ export interface Tx {
   units?: number;
   tags?: string[];
   memo?: string;
+  /** 환불·취소일 때 원래 결제의 id (금액은 음수인 지출) */
+  refundOf?: string;
   enc?: string;
   [k: string]: unknown;
 }

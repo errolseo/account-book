@@ -1,0 +1,57 @@
+# 데이터 저장소(비공개)용 검사: 푸시·PR 마다 가계부 앱의 검사 도구(npm run data:check)로 config.json·tx/*.json 을 검사한다.
+# 쓰는 법: 이 파일을 데이터 저장소의 .github/workflows/check-data.yml 로 복사하고 APP_REPO 를 앱 저장소(공개)로 바꾼다.
+# 오류가 있으면 실패(빨간 X)하고, 결과는 실행 화면의 요약(Summary)에 나온다. 데이터는 이 저장소의 Actions 밖으로 나가지 않는다.
+# 액션은 앱 저장소의 ci.yml 과 같은 커밋 SHA 로 고정한다. 올릴 때는 SHA 와 주석의 버전을 함께 바꾼다.
+name: 데이터 검사
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-data-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_REPO: OWNER/APP_REPO # 가계부 앱 저장소 (공개). 예: my-name/account_book
+  APP_REF: main # 검사 도구를 받을 브랜치. 앱 쪽 변경과 무관하게 고정하려면 커밋 SHA
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 데이터 받기
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: data
+          persist-credentials: false
+      - name: 검사 도구(앱 저장소) 받기
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: ${{ env.APP_REPO }}
+          ref: ${{ env.APP_REF }}
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: 의존성 설치
+        working-directory: app
+        run: npm ci
+      - name: 검사
+        working-directory: app
+        shell: bash
+        run: |
+          set +e
+          out=$(npm run --silent data:check -- --data ../data 2>&1)
+          code=$?
+          printf '%s\n' "$out"
+          printf '### 데이터 검사\n\n```\n%s\n```\n' "$out" >> "$GITHUB_STEP_SUMMARY"
+          exit $code

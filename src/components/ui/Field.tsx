@@ -6,9 +6,16 @@ import { Switch as BaseSwitch } from '@base-ui/react/switch';
 import { cn } from './cn.ts';
 import { Icon } from '../Icon.tsx';
 
-export const controlClass =
+const controlBase =
   'h-10 w-full min-w-0 rounded-[10px] border border-line bg-surface px-3 text-[15px] text-ink outline-none transition-[border-color,box-shadow] ' +
-  'placeholder:text-ink-3 focus:border-accent focus:ring-3 focus:ring-accent/20 disabled:opacity-60 [&[readonly]]:bg-surface-2 data-invalid:border-crit';
+  'placeholder:text-ink-3 disabled:opacity-60 [&[readonly]]:bg-surface-2 data-invalid:border-crit';
+/**
+ * 글자 입력칸. 터치·좁은 화면에서는 16px: iOS 는 그보다 작은 칸을 누르면 화면을 확대한다.
+ * (뒤에 오는 text-[13px] 같은 크기보다 이 미디어 변형이 우선한다)
+ */
+export const controlClass = `${controlBase} focus:border-accent focus:ring-3 focus:ring-accent/20 max-sm:text-[16px] pointer-coarse:text-[16px]`;
+/** 선택 상자 단추: 키보드로 왔을 때만 테두리 강조 (마우스로 고른 뒤 파란 테두리가 남지 않게) */
+export const triggerClass = `${controlBase} focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-accent/20`;
 
 /** 이름표 + 입력칸 (Base UI Field 가 label 과 입력칸을 연결한다) */
 export function Field({ label, hint, className, children }: { label: ReactNode; hint?: ReactNode; className?: string; children: ReactNode }) {

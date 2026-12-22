@@ -1,8 +1,10 @@
 // 엑셀에서 복사한 표(탭 구분 텍스트) → 거래 문서. 열의 뜻은 내용과 머리글로 추측하고, 사용자가 고칠 수 있다.
-import { parseDateInput, nowStr, ymd, pad } from './util.ts';
+import { parseDateInput, nowStr, ymd, pad, addMonthsDate } from './util.ts';
 import { parseAmount, type AmountResult } from './expr.ts';
 import { catIndex, canonicalTx } from './model.ts';
 import { findEntity, earnFor } from './ledger.ts';
+import { inferTx } from './infer.ts';
+import { matchEach, type MatchHit } from './match.ts';
 import type { Config, Tx } from './types.ts';
 
 /** 시트(내역 → 시트 보기)의 열 순서 */
@@ -65,9 +67,17 @@ const cleanAmount = (s: unknown) => String(s ?? '').replace(/[₩\s]/g, '').repl
 export function readAmount(s: unknown): AmountResult {
   const v = cleanAmount(s);
   if (!v) return { error: '금액이 비어 있습니다' };
-  return parseAmount(v);
+  const p = parseAmount(v);
+  // 오류는 적은 그대로(띄어쓰기 포함) 인용한다. 값과 식(expr)은 정리한 글자로 읽은 그대로
+  return p.error != null ? { error: parseAmount(String(s ?? '').replace(/₩/g, '')).error ?? p.error } : p;
 }
-type DateOpts = { now?: string; year?: string; month?: string };
+/**
+ * 연도 없이 적은 날짜('12/28')로 읽을 가장 늦은 날: 오늘부터 2개월 뒤 ('YYYY-MM-DD').
+ * 붙여넣기·시트 새 줄은 보고 있는 기간이 아니라 오늘 기준으로 연도를 고른다: 이 날 이전(포함) 1년 안의 날.
+ * 1월 초에 붙여넣은 12/28 은 지난해, 12월 말에 적은 1-5 는 다음 해 (다음 달 예정)
+ */
+export const undatedLatest = (now: string) => addMonthsDate(now.slice(0, 10), 2);
+type DateOpts = { now?: string; year?: string; month?: string; latest?: string };
 /** serial: 엑셀 날짜 일련번호(46373.5 같은 숫자)도 받을지 — 금액과 헷갈리므로 날짜 열로 정해진 뒤에만 */
 export function readDate(s: unknown, opts: DateOpts, { serial = false } = {}) {
   const v = String(s ?? '').trim();
@@ -122,6 +132,13 @@ export function guessMapping(cfg: Config, rows: string[][], { year, month, start
     const best = byHeader ?? (f === 'amount' ? cols.reduce((a, c) => (median(c) > median(a) ? c : a)) : cols[0]);
     take(best, f);
   }
+  // 1-1) 머리글이 날짜·금액인 열: 내용으로 정한 열이 없으면 그 열 (값을 못 읽는 줄은 rowsToTxs 가 줄마다 오류로 알린다)
+  if (header) {
+    for (const f of ['date', 'amount'] as const) {
+      const c = hdr.findIndex((h, i) => h === f && map[i] === 'skip');
+      if (c >= 0) take(c, f);
+    }
+  }
   // 2) 글자 열: 머리글 → 붙여넣은 칸 위치(시트 열 순서) → 남은 열 순서대로.
   //    글자 열이 하나뿐이면 내역, 여럿이면 시트처럼 가게 → 내역 → 메모
   const TEXT: PasteField[] = ['cat', 'store', 'item', 'pay', 'memo'];
@@ -140,17 +157,22 @@ export function guessMapping(cfg: Config, rows: string[][], { year, month, start
 
 /**
  * 표 → 거래 문서. 날짜·금액을 못 읽은 줄은 errors 로 돌려준다.
- * opts: { year, month, now, newId }
+ * opts: { year, month, now, newId, history }. history(지금까지의 내역)를 주면 빈 분류를 같은 가게·내역의 기록으로 채운다 (결제수단은 추측하지 않는다)
+ * 연도 없이 적은 날짜('12/28')는 now 기준 (undatedLatest), 일만 적은 날짜('17')는 month 의 그날
  */
-export function rowsToTxs(cfg: Config, rows: string[][], map: PasteField[], { year, month, now = nowStr(), newId }: { year?: string; month?: string; now?: string; newId: () => string }) {
+export function rowsToTxs(cfg: Config, rows: string[][], map: PasteField[], { year, month, now = nowStr(), newId, history }: { year?: string; month?: string; now?: string; newId: () => string; history?: readonly Tx[] }) {
   const cats = catIndex(cfg);
+  const latest = undatedLatest(now);
   const txs: Tx[] = [], errors: Array<{ row: number; message: string }> = [];
   rows.forEach((r, i) => {
     const get = (f: PasteField) => { const c = map.indexOf(f); return c >= 0 ? String(r[c] ?? '').trim() : ''; };
-    const date = readDate(get('date'), { year, month, now }, { serial: true });
+    const date = readDate(get('date'), { year, month, now, latest }, { serial: true });
     const amt = readAmount(get('amount'));
     if (!date || amt.error != null) {
-      errors.push({ row: i, message: !date ? `날짜를 읽을 수 없습니다 (${get('date') || '빈 칸'})` : `금액을 읽을 수 없습니다 (${get('amount') || '빈 칸'})` });
+      // 어느 쪽인지 알 수 없는 줄임('3만5')은 그 오류가 적은 글자를 인용하고 어떻게 적을지 알려 준다
+      const why = !date ? `날짜를 읽을 수 없습니다 (${get('date') || '빈 칸'})`
+        : amt.error?.startsWith("'") ? `금액: ${amt.error}` : `금액을 읽을 수 없습니다 (${get('amount') || '빈 칸'})`;
+      errors.push({ row: i, message: why });
       return;
     }
     let store = get('store'), item = get('item');
@@ -159,7 +181,7 @@ export function rowsToTxs(cfg: Config, rows: string[][], map: PasteField[], { ye
       store ||= d.store;
       item = item ? (d.item ? `${d.item} ${item}` : item) : d.item;
     } else if (!store && /^\s*\[/.test(item)) ({ store, item } = splitDetail(item));
-    const cat = get('cat');
+    const cat = get('cat') || (history ? inferTx(cfg, history, { store, item, amount: amt.value }).cat ?? '' : '');
     const payRaw = get('pay');
     const ent = payRaw ? findEntity(cfg, payRaw) : null;
     const ref = ent ? ent.v.id : payRaw;
@@ -180,5 +202,12 @@ export function rowsToTxs(cfg: Config, rows: string[][], map: PasteField[], { ye
   return { txs, errors };
 }
 
-/** 이미 있는 내역과 같은지 비교하는 열쇠 (날짜·금액·분류·가게·내역) */
+/**
+ * 붙여넣은 줄 중 이미 있는 내역과 같은 거래로 보이는 줄 → Map<줄 id, 같아 보이는 기존 내역(확실한 것부터)>.
+ * 날짜(하루 차이까지)·금액(합계 또는 그 카드 몫)·결제수단·가게 이름으로 본다 (match.ts). 분류·내역·시각은 달라도 된다.
+ * 기존 내역 하나는 한 줄에만 짝짓는다: 같은 버스비 두 줄을 붙여넣었는데 기존에 한 건뿐이면 한 줄만 같은 내역이다.
+ */
+export const findDups = (cfg: Config, existing: readonly Tx[], txs: readonly Tx[]): Map<string, MatchHit[]> => matchEach(cfg, existing, txs);
+
+/** 날짜(분까지)·금액·분류·가게·내역이 모두 같은지 비교하는 열쇠. 너무 엄격해 같은 거래를 놓친다: 중복 찾기는 findDups */
 export const dupKey = (t: Partial<Tx>) => [String(t.date || '').slice(0, 16), Math.round(Number(t.amount) || 0), t.cat || '', t.store || '', t.item || ''].join('|');

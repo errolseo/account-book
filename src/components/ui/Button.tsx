@@ -11,8 +11,8 @@ const base =
   'disabled:opacity-45 disabled:cursor-not-allowed data-disabled:opacity-45 data-disabled:cursor-not-allowed cursor-pointer';
 const variants: Record<ButtonVariant, string> = {
   default: 'bg-surface text-ink border border-line hover:bg-surface-2 active:bg-surface-3',
-  primary: 'bg-accent text-white border border-transparent hover:bg-accent-ink',
-  danger: 'bg-crit text-white border border-transparent hover:brightness-95',
+  primary: 'bg-accent-fill text-white border border-transparent hover:bg-accent-hover', // 흰 글자 4.5:1 (index.css)
+  danger: 'bg-crit-fill text-white border border-transparent hover:brightness-95',
   ghost: 'bg-transparent text-ink border border-transparent hover:bg-surface-2',
   'ghost-danger': 'bg-transparent text-crit-ink border border-transparent hover:bg-crit/10',
   link: 'bg-transparent text-accent-ink border-0 p-0 h-auto hover:underline underline-offset-2',

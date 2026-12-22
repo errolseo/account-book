@@ -1,5 +1,6 @@
-# main 에 푸시하면 테스트·빌드 후 GitHub Pages 에 배포한다.
+# main 에 푸시하면 테스트·빌드 후 GitHub Pages 에 배포한다. (브랜치·PR 검사는 ci.yml)
 # 저장소 Settings → Pages → Source 를 "GitHub Actions" 로 두어야 한다.
+# 액션은 커밋 SHA 로 고정한다 (태그가 옮겨져도 다른 코드가 돌지 않도록). 올릴 때는 SHA 와 주석의 버전을 함께 바꾼다.
 name: Deploy to GitHub Pages
 
 on:
@@ -12,24 +13,31 @@ permissions:
   pages: write
   id-token: write
 
+# 배포는 한 번에 하나씩. 진행 중인 배포는 끊지 않는다 (GitHub Pages 예제와 같음).
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v4
+      - name: 배포본 CSP 확인 (통신은 api.github.com 으로만, 외부 스크립트 없음)
+        run: npx vitest run tests/tools.test.ts -t 'csp:'
+        env:
+          CHECK_DIST: '1'
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         with:
           path: dist
 
@@ -41,4 +49,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

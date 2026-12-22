@@ -3,10 +3,15 @@
 
 import { defaultConfig } from './model.ts';
 import { createVault, seal } from './vault.ts';
-import { addDays, pad, todayStr, nowStr, monthAdd, lastDay } from './util.ts';
+import { addDays, pad, nowStr, monthAdd, lastDay } from './util.ts';
 import type { Dataset, Tx } from './types.ts';
 
 export const DEMO_PASSWORD = '1234';
+
+const GROCERIES: ReadonlyArray<[string, number]> = [
+  ['우유 2.3L', 5980], ['계란 30구', 7980], ['두부', 1580], ['양파 1.5kg', 3980], ['닭가슴살 1kg', 12900], ['바나나', 4480],
+  ['방울토마토', 6980], ['즉석밥 12개', 13900], ['라면 5입', 4580], ['그릭요거트', 5480], ['삼겹살 600g', 15900], ['사과 6입', 12900],
+];
 
 function rng(seed: number) {
   return () => {
@@ -18,7 +23,8 @@ function rng(seed: number) {
   };
 }
 
-export async function makeDemo(): Promise<Dataset & { key: CryptoKey }> {
+/** now: 기준 시각 'YYYY-MM-DD HH:MM' (기본: 지금). 그 전 5개월치를 만들고 그 뒤의 기록은 뺀다 */
+export async function makeDemo(now = nowStr()): Promise<Dataset & { key: CryptoKey }> {
   const r = rng(20261221);
   const pick = <T,>(a: readonly T[]): T => a[Math.floor(r() * a.length)];
   const between = (a: number, b: number, step = 100) => Math.round((a + r() * (b - a)) / step) * step;
@@ -41,7 +47,7 @@ export async function makeDemo(): Promise<Dataset & { key: CryptoKey }> {
     { id: 'pay-a', name: '간편결제 (카드 A)', kind: 'pay', via: 'card-a', earn: { 'pay-pt': 0.01 } },
     { id: 'pay-money', name: '간편결제 (페이머니)', kind: 'pay', via: 'paymoney', earn: { 'pay-pt': 0.02 } },
   ];
-  const today = todayStr();
+  const today = now.slice(0, 10);
   const startYm = monthAdd(today.slice(0, 7), -4);
   const start = `${startYm}-01`;
   const txs: Tx[] = [];
@@ -78,8 +84,18 @@ export async function makeDemo(): Promise<Dataset & { key: CryptoKey }> {
       t(d, 15, Math.floor(r() * 59), { cat: '음료', amount: amt, store: pick(['스타벅스', '메가커피', '동네카페']), item: pick(['아메리카노', '라떼', '아이스티']), pay: 'pay-money', earn: { 'pay-pt': Math.floor(amt * 0.02) } });
     }
     if (wd === 6 && r() < 0.85) {
-      const amt = between(35000, 110000, 10);
-      t(d, 11, 20, { cat: '식품', amount: amt, store: pick(['이마트', '홈플러스', '쿠팡']), item: '장보기', pay: 'pay-a', earn: { 'pay-pt': Math.floor(amt * 0.01) } });
+      // 장보기: 한 건에 여러 내역 (items). amount 는 합계, item 은 이름 요약
+      const shelf = [...GROCERIES];
+      const items = Array.from({ length: 3 + Math.floor(r() * 4) }, () => {
+        const [item, price] = shelf.splice(Math.floor(r() * shelf.length), 1)[0];
+        const qty = r() < 0.25 ? 2 : 1;
+        return { item: qty > 1 ? `${item} ×${qty}` : item, amount: price * qty };
+      });
+      const amt = items.reduce((s, x) => s + x.amount, 0);
+      t(d, 11, 20, {
+        cat: '식품', amount: amt, store: pick(['이마트', '홈플러스', '쿠팡']), item: items.map((x) => x.item).join(', '), items,
+        pay: 'pay-a', earn: { 'pay-pt': Math.floor(amt * 0.01) },
+      });
     }
     if ((wd === 5 || wd === 6) && r() < 0.5) {
       const amt = between(28000, 75000, 1000);
@@ -115,7 +131,6 @@ export async function makeDemo(): Promise<Dataset & { key: CryptoKey }> {
   t(addDays(trip, 2), 19, 0, { cat: '해외 식음료', amount: 64000, store: '이자카야', item: '저녁', pay: 'card-b', tags: ['여행'] });
   t(addDays(trip, 3), 10, 0, { cat: '해외교통', amount: 25000, store: '지하철', item: '교통패스', pay: 'cash', tags: ['여행'] });
   // 오늘 아직 오지 않은 시각의 기록은 빼서 '지금까지'만 보여 준다
-  const now = nowStr();
   for (let i = txs.length - 1; i >= 0; i--) if (txs[i].date! > now) txs.splice(i, 1);
   // 감춘 내역 데모
   const { vault, key } = await createVault(DEMO_PASSWORD, { iterations: 50000 });

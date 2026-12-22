@@ -30,7 +30,8 @@ export function Segmented<T extends string>({ value, onChange, items, size = 'md
           className={cn(
             'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-[8px] font-semibold whitespace-nowrap text-ink-2 transition-colors hover:text-ink',
             'data-pressed:bg-surface data-pressed:text-ink data-pressed:shadow-[0_1px_2px_rgba(0,0,0,.08),0_0_0_1px_var(--line)]',
-            size === 'sm' ? 'h-7 px-2.5 text-[13px]' : 'h-8 px-3.5 text-[14px]',
+            // 터치 화면의 작은 묶음은 보통 크기 높이로 (누르기 쉽게)
+            size === 'sm' ? 'h-7 px-2.5 text-[13px] pointer-coarse:h-8 pointer-coarse:px-3' : 'h-8 px-3.5 text-[14px]',
           )}
         >
           {it.icon && <Icon name={it.icon} className="size-4" />}

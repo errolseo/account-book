@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Select as BaseSelect } from '@base-ui/react/select';
 import { cn } from './cn.ts';
 import { Icon } from '../Icon.tsx';
-import { controlClass } from './Field.tsx';
+import { triggerClass } from './Field.tsx';
 
 export interface Option { value: string; label: ReactNode; hint?: ReactNode }
 export interface OptionGroup { label: string; options: Option[] }
@@ -17,13 +17,15 @@ export interface SelectProps {
   disabled?: boolean;
   'aria-label'?: string;
   size?: 'md' | 'sm';
+  /** 펼친 목록에 더할 클래스 (예: 높이) */
+  popupClassName?: string;
 }
 
 /**
  * 선택 상자 (Base UI Select). 빈 문자열 = 선택 안 함.
  * 목록에 없는 값이 들어 있으면 '(목록에 없음)'으로 보여 준다 (예전 데이터 보존).
  */
-export function Select({ value, onChange, options = [], groups, placeholder = '선택', className, disabled, size = 'md', ...rest }: SelectProps) {
+export function Select({ value, onChange, options = [], groups, placeholder = '선택', className, popupClassName, disabled, size = 'md', ...rest }: SelectProps) {
   const all = groups ? groups.flatMap((g) => g.options) : options;
   const known = !value || all.some((o) => o.value === value);
   const items = [...all.map((o) => ({ value: o.value, label: o.label })), ...(known ? [] : [{ value, label: `${value} (목록에 없음)` }])];
@@ -41,14 +43,14 @@ export function Select({ value, onChange, options = [], groups, placeholder = '�
     <BaseSelect.Root items={items} value={value || null} onValueChange={(v) => onChange((v as string | null) ?? '')} disabled={disabled}>
       <BaseSelect.Trigger
         aria-label={rest['aria-label']}
-        className={cn(controlClass, 'flex cursor-pointer items-center justify-between gap-2 text-left', size === 'sm' && 'h-8 rounded-[9px] px-2.5 text-[13px]', className)}
+        className={cn(triggerClass, 'flex cursor-pointer items-center justify-between gap-2 text-left', size === 'sm' && 'h-8 rounded-[9px] px-2.5 text-[13px]', className)}
       >
         <BaseSelect.Value className="min-w-0 truncate data-placeholder:text-ink-3" placeholder={placeholder} />
         <BaseSelect.Icon className="text-ink-3"><Icon name="down" className="size-4" /></BaseSelect.Icon>
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner className="z-50 outline-none" sideOffset={4} alignItemWithTrigger={false}>
-          <BaseSelect.Popup className="max-h-[min(var(--available-height),420px)] min-w-[var(--anchor-width)] origin-[var(--transform-origin)] overflow-y-auto rounded-[12px] bg-surface p-1 text-ink shadow-pop ring-1 ring-line outline-none transition-[scale,opacity] duration-100 data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:opacity-0">
+          <BaseSelect.Popup className={cn('max-h-[min(var(--available-height),420px)] min-w-[var(--anchor-width)] origin-[var(--transform-origin)] overflow-y-auto rounded-[12px] bg-surface p-1 text-ink shadow-pop ring-1 ring-line outline-none transition-[scale,opacity] duration-100 data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:opacity-0', popupClassName)}>
             <BaseSelect.List>
               {groups
                 ? groups.filter((g) => g.options.length).map((g) => (
