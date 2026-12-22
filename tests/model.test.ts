@@ -126,7 +126,7 @@ test('normStore: 가게 이름 비교 키 (회사 표기·지점명·기호 제�
 
 /* ---------- 거래 문서 ---------- */
 test('TX_KEYS: 환불 원거래(refundOf)와 point 는 알려진 키 — 칩으로 안 보이고 순서가 고정된다. 모르는 키는 뒤에 그대로', () => {
-  assert.deepEqual([...TX_KEYS], ['id', 'date', 'type', 'hidden', 'cat', 'amount', 'expr', 'store', 'item', 'items', 'pay',
+  assert.deepEqual([...TX_KEYS], ['id', 'date', 'type', 'hidden', 'cat', 'amount', 'expr', 'store', 'item', 'items', 'discount', 'pay',
     'installments', 'earn', 'account', 'point', 'from', 'to', 'toAmount', 'card', 'balance', 'units', 'tags', 'memo',
     'refundOf', 'enc']);
   const t = { zz: 1, src: { via: 'card-a', ref: 'r1' }, refundOf: 'p1', point: 'pt', memo: 'm', amount: -1000, date: '2026-12-20', id: 'x' };

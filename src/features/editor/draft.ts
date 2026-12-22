@@ -4,7 +4,10 @@
 // (내역 줄·결제의 추가 키, 수입의 가게·적립, 이체의 units 등)는 그대로 남는다.
 import { num, nowStr, readDateText, isDataDate, clone, isObj, same } from '../../lib/util.ts';
 import { parseAmount, type AmountResult } from '../../lib/expr.ts';
-import { txType, payList, earnList, canonicalTx, lineList, lineEarnList, isLined, lineSummary, catInfo, normalizeTx } from '../../lib/model.ts';
+import {
+  txType, payList, earnList, canonicalTx, txLines, lineEarnList, isLined, lineSummary, linePaid, discountList, discountField, txDiscounts, catInfo, normalizeTx,
+  type Discount,
+} from '../../lib/model.ts';
 import { resolve, getAccount, getCard, earnFor, earnIsAuto, findEntity, refundEarn, isCreditCard, BILL_NOT_CREDIT, type DiffLine } from '../../lib/ledger.ts';
 import { inferTx } from '../../lib/infer.ts';
 import { validateTx } from '../../lib/validate.ts';
@@ -20,8 +23,10 @@ export const LINE_TYPES: readonly string[] = ['expense', 'income'];
 
 /** 줄 하나에서 입력 화면이 모르는 키 (저장할 때 그대로 돌려 놓는다) */
 type Rest = Record<string, unknown>;
-/** 내역 줄: 금액은 할인 전 가격, discount 는 쿠폰할인, earns 는 이 줄의 적립 */
-export interface LineRow { item: string; amount: string; discount?: string; earns?: EarnRow[]; rest?: Rest }
+/** 내역 줄: 금액은 할인 전 가격, discounts 는 이 줄의 할인들, earns 는 이 줄의 적립 */
+export interface LineRow { item: string; amount: string; discounts?: DiscountRow[]; earns?: EarnRow[]; rest?: Rest }
+/** 할인 한 건: 이름(쿠폰·카드할인 등, 비워도 됨)과 금액 */
+export interface DiscountRow { name: string; amount: string }
 export interface PayRow { method: string; amount: string; rest?: Rest }
 export interface EarnRow { point: string; amount: string }
 /** 저장을 막는 문제. field: 고칠 칸 ('date', 'amount', 'to', 'lines.1.amount', 'pays.0.method' …). warn: 막지는 않는 주의 (JSON 탭) */
@@ -36,8 +41,10 @@ export interface Draft {
   cat: string;
   store: string;
   item: string;
-  /** 지출·수입의 내역 줄 (항상 1줄 이상). 금액 = 줄 금액의 합계. 다른 유형은 빈 배열 */
+  /** 지출·수입의 내역 줄 (항상 1줄 이상). 금액 = 줄마다 금액 - 줄 할인의 합계에서 거래 전체 할인을 뺀 것. 다른 유형은 빈 배열 */
   lines: LineRow[];
+  /** 거래(결제) 전체 할인 */
+  discounts: DiscountRow[];
   memo: string;
   /** 결제 줄. 금액을 비워 둔 줄은 나머지 금액을 낸다 */
   pays: PayRow[];
@@ -63,8 +70,8 @@ export interface Draft {
 const COMMON_KEYS = ['id', 'date', 'type', 'memo', 'tags', 'hidden', 'enc'];
 /** 유형마다 입력 화면이 다루는 키. 저장할 때 원래 문서에서 이 키만 지우고 입력값으로 다시 쓴다 */
 const OWNED: Record<string, readonly string[]> = {
-  expense: ['cat', 'amount', 'expr', 'store', 'item', 'items', 'pay', 'installments', 'earn'],
-  income: ['cat', 'amount', 'expr', 'to', 'item', 'items'],
+  expense: ['cat', 'amount', 'expr', 'store', 'item', 'items', 'discount', 'pay', 'installments', 'earn'],
+  income: ['cat', 'amount', 'expr', 'to', 'item', 'items', 'discount'],
   transfer: ['amount', 'expr', 'from', 'to', 'toAmount'],
   point: ['account', 'amount', 'expr'],
   balance: ['account', 'balance', 'expr'],
@@ -97,12 +104,18 @@ function unalias(t: Rest, type: string): Rest {
   return out;
 }
 
-/** 내역 줄: 저장된 줄(차액 줄 포함)이 2개 이상이거나 쿠폰할인·적립이 있으면 그대로, 아니면 거래의 내역·금액(식) 한 줄 */
+const discountRow = (x: Discount): DiscountRow => ({ name: x.name, amount: String(x.amount) });
+
+/**
+ * 내역 줄: 저장된 줄(차액 줄 포함)이 2개 이상이거나 할인·적립·거래 전체 할인이 있으면 그 줄들
+ * (내역 줄 없이 전체 할인만 적힌 문서는 할인 전 가격 한 줄), 아니면 거래의 내역·금액(식) 한 줄
+ */
 function toLines(c: Tx): LineRow[] {
   if (!isLined(c)) return [{ item: str(c.item), amount: c.expr ? String(c.expr) : str(c.amount) }];
-  return lineList(c).map(({ item, amount, expr, discount, earn, ...rest }) => {
+  return txLines(c).map(({ item, amount, expr, discount, earn, ...rest }) => {
     const row: LineRow = { item: str(item), amount: expr ? String(expr) : String(amount) };
-    if (discount) row.discount = String(discount);
+    const discounts = discountList(discount);
+    if (discounts.length) row.discounts = discounts.map(discountRow);
     const earns = lineEarnList({ earn });
     if (earns.length) row.earns = earns.map((e) => ({ point: e.point, amount: String(e.amount) }));
     return withRest(row, restOf(rest, []));
@@ -150,6 +163,7 @@ export function toDraft(raw: Partial<Tx>): Draft {
     store: str(t.store),
     item: hasLines ? '' : str(t.item),
     lines: hasLines ? toLines(c) : [],
+    discounts: hasLines ? txDiscounts(c).map(discountRow) : [],
     memo: str(t.memo),
     pays: pays.length ? pays : [{ method: '', amount: '' }],
     payTouched: pays.length > 0,
@@ -216,18 +230,33 @@ export function initDraft(cfg: Config, t: Partial<Tx>, { isNew = false, lastPay 
 
 export const usesLines = (d: Pick<Draft, 'type'>) => LINE_TYPES.includes(d.type);
 
+/** 할인 줄 → [{name, amount}]. 이름도 금액도 없는 줄은 건너뛰고 0원은 뺀다. 오류는 '{field}.{j}.amount' 칸에 */
+function parseDiscounts(rows: readonly DiscountRow[] | undefined, field: string, where: string, errors: FormErr[]): Discount[] {
+  const out: Discount[] = [];
+  (rows ?? []).forEach((r, j) => {
+    const name = r.name.trim(), raw = String(r.amount).trim();
+    if (!name && !raw) return;
+    const p = raw ? parseAmount(raw) : { error: '금액을 입력하세요' };
+    if (p.error != null) errors.push({ field: `${field}.${j}.amount`, message: `${where}할인${name ? ` ${name}` : ''}: ${p.error}` });
+    else if (p.value) out.push({ name, amount: p.value });
+  });
+  return out;
+}
+const filledDiscount = (r: DiscountRow) => !!(r.name.trim() || String(r.amount).trim());
+
 /**
- * 내역 줄 → 저장할 줄·합계·오류. 아무것도 적지 않은 줄은 건너뛴다. 줄 금액의 식은 줄의 expr 로 남긴다.
- * 줄 금액은 할인 전 가격이고 합계는 줄마다 금액 - 쿠폰할인. 줄의 적립은 포인트를 고른 것만 (같은 포인트는 더한다)
+ * 내역 줄·거래 전체 할인 → 저장할 줄·할인·합계·오류. 아무것도 적지 않은 줄은 건너뛴다. 줄 금액의 식은 줄의 expr 로 남긴다.
+ * 줄 금액은 할인 전 가격이고 합계는 줄마다 금액 - 줄 할인의 합에서 거래 전체 할인을 뺀 것.
+ * 줄의 적립은 포인트를 고른 것만 (같은 포인트는 더한다)
  */
-export function parseLines(rows: LineRow[]) {
+export function parseLines(rows: LineRow[], txRows: readonly DiscountRow[] = []) {
   const lines: TxLine[] = [];
   const errors: FormErr[] = [];
   const bad = new Set<number>();
   rows.forEach((r, i) => {
-    const item = r.item.trim(), raw = String(r.amount).trim(), rawDiscount = String(r.discount ?? '').trim();
+    const item = r.item.trim(), raw = String(r.amount).trim();
     const earns = (r.earns ?? []).filter((e) => e.point || String(e.amount).trim());
-    if (!item && !raw && !rawDiscount && !earns.length) return;
+    if (!item && !raw && !(r.discounts ?? []).some(filledDiscount) && !earns.length) return;
     const where = rows.length > 1 ? `내역 ${i + 1}${item ? ` (${item})` : ''}: ` : '';
     const p = raw ? parseAmount(raw) : { error: '금액을 입력하세요' };
     if (p.error != null) {
@@ -237,11 +266,8 @@ export function parseLines(rows: LineRow[]) {
     }
     const line: TxLine = item ? { item, amount: p.value } : { amount: p.value };
     if (p.expr) line.expr = p.expr;
-    if (rawDiscount) {
-      const dc = parseAmount(rawDiscount);
-      if (dc.error != null) errors.push({ field: `lines.${i}.discount`, message: `${where}쿠폰할인: ${dc.error}` });
-      else if (dc.value) line.discount = dc.value;
-    }
+    const discount = discountField(parseDiscounts(r.discounts, `lines.${i}.discounts`, where, errors));
+    if (discount != null) line.discount = discount;
     const earn: Record<string, number> = {};
     earns.forEach((e, j) => {
       const rawEarn = String(e.amount).trim();
@@ -254,14 +280,16 @@ export function parseLines(rows: LineRow[]) {
     if (Object.keys(earn).length) line.earn = earn;
     lines.push(r.rest ? { ...line, ...r.rest } : line);
   });
+  const discounts = parseDiscounts(txRows, 'discounts', '전체 ', errors);
   if (!lines.length && !errors.length) errors.push({ field: 'lines.0.amount', message: '금액을 입력하세요' });
-  return { lines, errors, bad, total: lines.reduce((s, l) => s + l.amount - (l.discount || 0), 0) };
+  const total = lines.reduce((s, l) => s + linePaid(l), 0) - discounts.reduce((s, x) => s + x.amount, 0);
+  return { lines, discounts, errors, bad, total };
 }
 
 /** 지금 입력값의 총액 (계산할 수 없으면 null) */
 export function draftTotal(d: Draft): number | null {
   if (usesLines(d)) {
-    const r = parseLines(d.lines);
+    const r = parseLines(d.lines, d.discounts);
     return r.lines.length ? r.total : null;
   }
   const p = String(d.amount).trim() ? parseAmount(d.amount) : null;
@@ -275,12 +303,13 @@ export function payRemainder(d: Draft): number | null {
   return total == null || Number.isNaN(fixed) ? null : total - fixed;
 }
 
-/** 내역 줄 → 금액·내역 한 칸 (내역 줄을 쓰지 않는 유형으로 바꿀 때). 한 줄이면 적은 그대로 */
+/** 내역 줄 → 금액·내역 한 칸 (내역 줄을 쓰지 않는 유형으로 바꿀 때). 할인 없는 한 줄이면 적은 그대로, 아니면 낸 금액의 합계 */
 export function flattenLines(d: Draft): Partial<Draft> {
   const filledRows = d.lines.filter((r) => r.item.trim() || String(r.amount).trim());
-  if (filledRows.length <= 1) return { lines: [], amount: filledRows[0]?.amount ?? '', item: filledRows[0]?.item ?? '' };
-  const { lines, total } = parseLines(d.lines);
-  return { lines: [], amount: lines.length ? String(total) : '', item: lineSummary(lines) };
+  const discounted = d.discounts.some(filledDiscount) || d.lines.some((r) => (r.discounts ?? []).some(filledDiscount));
+  if (filledRows.length <= 1 && !discounted) return { lines: [], discounts: [], amount: filledRows[0]?.amount ?? '', item: filledRows[0]?.item ?? '' };
+  const { lines, total } = parseLines(d.lines, d.discounts);
+  return { lines: [], discounts: [], amount: lines.length ? String(total) : '', item: lineSummary(lines) };
 }
 
 /** 유형 바꾸기: 지출·수입 ↔ 다른 유형 사이에서 금액·내역을 옮긴다 */
@@ -374,7 +403,7 @@ export function fromDraft(cfg: Config, d: Draft): { tx: Tx; errors: FormErr[]; t
   tx.date = date;
   if (!isDataDate(date)) err('date', '날짜를 확인하세요 (예: 2026-12-22 14:30, 어제 21:30)');
   if (d.type !== 'expense') tx.type = d.type;
-  const pl = usesLines(d) ? parseLines(d.lines) : null;
+  const pl = usesLines(d) ? parseLines(d.lines, d.discounts) : null;
   const pa: AmountResult = pl
     ? (pl.lines.length ? { value: pl.total, expr: null } : { error: '금액을 입력하세요' })
     : String(d.amount).trim() ? parseAmount(d.amount) : { error: '금액을 입력하세요' };
@@ -383,7 +412,7 @@ export function fromDraft(cfg: Config, d: Draft): { tx: Tx; errors: FormErr[]; t
   const total = pa.error != null ? 0 : pa.value;
   const withExpr = () => { if (pa.expr) tx.expr = pa.expr; };
   const withItem = () => {
-    if (pl) { tx.items = pl.lines; tx.item = lineSummary(pl.lines); } else tx.item = d.item.trim();
+    if (pl) { tx.items = pl.lines; tx.item = lineSummary(pl.lines); tx.discount = discountField(pl.discounts); } else tx.item = d.item.trim();
   };
   switch (d.type) {
     case 'expense': {

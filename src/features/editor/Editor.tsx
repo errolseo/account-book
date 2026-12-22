@@ -27,7 +27,7 @@ import { shortLabel } from '../assets/view.ts';
 import {
   MAIN_TYPES, INSTALLMENTS, AMOUNT_LABEL, initDraft, fromDraft, withAutoEarn, amountUnit, amountPreview, safeParse, earnOffRule, payRemainder,
   flowLines, usesLines, parseLines, switchType, storeFill, copyOf, refundDraft, checkJson, shortAfter, instAllowed,
-  type Draft, type LineRow, type EarnRow, type FormErr,
+  type Draft, type LineRow, type EarnRow, type DiscountRow, type FormErr,
 } from './draft.ts';
 
 export interface EditorOptions { type?: string; preset?: Partial<Tx> }
@@ -315,7 +315,7 @@ function JsonPane({ json, setJson }: { json: string; setJson: (v: string) => voi
         />
         <ErrText errs={errs} />
       </Field>
-      <p className="mt-2 text-xs text-ink-2">주요 키: date, type(expense·income·transfer·point·balance·bill), cat, amount, expr, store, item, {'items(여러 내역: [{ "item", "amount"(할인 전 가격), "discount"(쿠폰할인), "earn"(이 줄의 적립) }, …])'}, pay, installments, earn, from, to, account, tags, memo, hidden, refundOf(환불한 원래 결제의 id)</p>
+      <p className="mt-2 text-xs text-ink-2">주요 키: date, type(expense·income·transfer·point·balance·bill), cat, amount, expr, store, item, {'items(여러 내역: [{ "item", "amount"(할인 전 가격), "discount"(이 줄의 할인), "earn"(이 줄의 적립) }, …])'}, {'discount(할인: 금액 또는 { "이름": 금액, … }. 줄에 적으면 그 줄, 거래에 적으면 결제 전체)'}, pay, installments, earn, from, to, account, tags, memo, hidden, refundOf(환불한 원래 결제의 id)</p>
     </>
   );
 }
@@ -329,7 +329,7 @@ function FormPane({ cfg, d, update, sug, firstRef, isNew, flow }: {
   const unit = amountUnit(cfg, d);
   const label = AMOUNT_LABEL[d.type] || '금액';
   const lined = usesLines(d);
-  const pl = lined ? parseLines(d.lines) : null;
+  const pl = lined ? parseLines(d.lines, d.discounts) : null;
   // 식·단위로 적은 금액은 읽은 값을 보여 준다 ('120만' = 1,200,000원)
   const preview = lined ? null : amountPreview(d.amount, unit);
   const extra = extraKeys(d.base);
@@ -593,26 +593,67 @@ const amountOrNull = (s: string | undefined) => {
   const p = String(s ?? '').trim() ? parseAmount(String(s)) : null;
   return p && p.error == null ? p.value : null;
 };
-/** 쿠폰할인이나 적립을 적은 내역 줄 */
-const hasDetail = (l: LineRow) => !!String(l.discount ?? '').trim() || (l.earns ?? []).some((e) => e.point || String(e.amount).trim());
+const filledDiscount = (r: DiscountRow) => !!(r.name.trim() || String(r.amount).trim());
+/** 할인이나 적립을 적은 내역 줄 */
+const hasDetail = (l: LineRow) => (l.discounts ?? []).some(filledDiscount) || (l.earns ?? []).some((e) => e.point || String(e.amount).trim());
+const EMPTY_DISCOUNT: DiscountRow = { name: '', amount: '' };
+
+/**
+ * 할인 칸들: 줄마다 이름(비워도 됨)·금액·지우기. 내역 줄 아래(ㄴ)와 거래 전체 할인이 같이 쓴다.
+ * field: 오류 칸의 앞부분 ('lines.0.discounts', 'discounts'). label: 읽기 도우미가 읽을 이름 ('내역 1 할인', '전체 할인')
+ */
+function DiscountRows({ rows, onChange, field, label, sub, bad }: {
+  rows: DiscountRow[]; onChange: (rows: DiscountRow[]) => void; field: string; label: string; sub?: boolean; bad: (field: string) => boolean;
+}) {
+  const set = (j: number, patch: Partial<DiscountRow>) => onChange(rows.map((r, k) => (k === j ? { ...r, ...patch } : r)));
+  const tag = (j: number) => (rows.length > 1 ? `${label} ${j + 1}` : label);
+  return rows.map((r, j) => (
+    <div key={j} className="flex items-center gap-2">
+      {sub && <span aria-hidden className="pl-2 text-ink-3">ㄴ</span>}
+      <Input value={r.name} onValueChange={(v) => set(j, { name: v })} autoComplete="off" placeholder="할인 이름" aria-label={`${tag(j)} 이름`} className="min-w-0 flex-1" />
+      <Input
+        data-err={`${field}.${j}.amount`}
+        value={r.amount}
+        onValueChange={(v) => set(j, { amount: v })}
+        inputMode="decimal"
+        autoComplete="off"
+        placeholder="할인 금액"
+        aria-label={`${tag(j)} 금액`}
+        aria-invalid={bad(`${field}.${j}.amount`) || undefined}
+        className="num w-28 text-right aria-invalid:border-crit sm:w-36"
+      />
+      <IconButton
+        icon="x"
+        size="sm"
+        label={`${tag(j)} 삭제`}
+        disabled={sub && rows.length === 1 && !filledDiscount(r)}
+        onClick={() => onChange(rows.length > 1 || !sub ? rows.filter((_, k) => k !== j) : [EMPTY_DISCOUNT])}
+      />
+    </div>
+  ));
+}
 
 /**
  * 내역 줄: 줄마다 이름과 금액, 총액은 합계. 한 줄로 시작하고 `내역 추가`로 늘린다.
- * 지출은 `할인·적립`을 누르면 줄마다 아래에 쿠폰할인·적립 칸이 열린다: 줄 금액은 할인 전 가격, 합계는 줄마다 금액 - 쿠폰할인.
+ * 지출은 `할인·적립`을 누르면 줄마다 아래에 할인(여러 건)·적립 칸이 열리고, 거래 전체에 붙는 할인도 적을 수 있다:
+ * 줄 금액은 할인 전 가격, 합계는 줄마다 금액 - 줄 할인의 합에서 전체 할인을 뺀 것.
  * Enter: 이름 → 금액 → 다음 줄(마지막이면 새 줄). 비어 있는 마지막 줄에서 Enter 는 저장 (Ctrl/⌘+Enter 는 편집기 전체에서).
  */
 function Lines({ cfg, d, update, list, placeholder, firstRef }: { cfg: Config; d: Draft; update: Update; list?: string; placeholder: string; firstRef?: FirstRef }) {
-  const { lines, bad, total } = parseLines(d.lines);
-  const errs = errsOf(useContext(ErrCtx), 'lines');
+  const { lines, bad, total } = parseLines(d.lines, d.discounts);
+  const all = useContext(ErrCtx);
+  const errs = [...errsOf(all, 'lines'), ...errsOf(all, 'discounts')];
   /** 저장하려다 막힌 뒤에는 아직 금액을 안 적은 줄도 표시한다 */
   const invalid = (i: number) => bad.has(i) || errs.some((e) => e.field === `lines.${i}.amount`);
   const badField = (field: string) => errs.some((e) => e.field === field);
   const [opened, setOpened] = useState(false);
   const canDetail = d.type === 'expense';
-  const detail = canDetail && (opened || d.lines.some(hasDetail));
+  // 적어 둔 할인·적립은 유형과 상관없이 보인다 (보이지 않는 값이 저장되지 않게)
+  const detail = (canDetail && opened) || d.lines.some(hasDetail) || d.discounts.length > 0;
   const points = cfg.accounts.some((a) => a.kind === 'point');
   const many = d.lines.length > 1;
   const set = (i: number, patch: Partial<LineRow>) => update({ lines: d.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }, { earn: true });
+  const setTxDiscounts = (discounts: DiscountRow[]) => update({ discounts }, { earn: true });
   // 줄을 늘리거나 줄인 뒤 곧바로 커서를 옮기려면 화면에 먼저 반영해야 한다
   const add = () => {
     flushSync(() => update({ lines: [...d.lines, { item: '', amount: '' }] }));
@@ -646,7 +687,11 @@ function Lines({ cfg, d, update, list, placeholder, firstRef }: { cfg: Config; d
           const empty = !l.item.trim() && !String(l.amount).trim();
           const earns = l.earns?.length ? l.earns : [{ point: '', amount: '' }];
           const setEarn = (j: number, patch: Partial<EarnRow>) => set(i, { earns: earns.map((e, k) => (k === j ? { ...e, ...patch } : e)) });
-          const discount = amountOrNull(l.discount), price = amountOrNull(l.amount);
+          const discounts = l.discounts?.length ? l.discounts : [EMPTY_DISCOUNT];
+          const off = discounts.filter((r) => String(r.amount).trim()).map((r) => amountOrNull(r.amount));
+          const price = amountOrNull(l.amount);
+          const paid = price != null && off.length && off.every((x) => x != null) ? price - off.reduce<number>((s, x) => s + x!, 0) : null;
+          const where = many ? `내역 ${i + 1} ` : '내역 ';
           return (
             <li key={i} className="flex flex-col gap-1.5">
               <div className="flex items-center gap-2">
@@ -688,20 +733,12 @@ function Lines({ cfg, d, update, list, placeholder, firstRef }: { cfg: Config; d
               />
               </div>
               {detail && (
-                <div className="flex flex-wrap items-center gap-2 pl-2">
-                  <span aria-hidden className="text-ink-3">ㄴ</span>
-                  <Input
-                    data-err={`lines.${i}.discount`}
-                    value={l.discount ?? ''}
-                    onValueChange={(v) => set(i, { discount: v })}
-                    inputMode="decimal"
-                    autoComplete="off"
-                    placeholder="쿠폰할인"
-                    aria-label={many ? `내역 ${i + 1} 쿠폰할인` : '내역 쿠폰할인'}
-                    aria-invalid={badField(`lines.${i}.discount`) || undefined}
-                    className="num w-28 text-right aria-invalid:border-crit"
-                  />
-                  {discount != null && price != null && <span className="num text-[13px] text-ink-2">= {num(price - discount)}</span>}
+                <DiscountRows rows={discounts} onChange={(rows) => set(i, { discounts: rows })} field={`lines.${i}.discounts`} label={`${where}할인`} sub bad={badField} />
+              )}
+              {detail && (
+                <div className="flex flex-wrap items-center gap-2 pl-7">
+                  <Button variant="link" icon="plus" onClick={() => set(i, { discounts: [...discounts, EMPTY_DISCOUNT] })}>할인 추가</Button>
+                  {paid != null && <span className="num text-[13px] text-ink-2">= {num(paid)}</span>}
                   {/* 좁은 화면에서는 적립 칸이 다음 줄로 내려간다 (포인트 이름이 잘리지 않게) */}
                   {points && earns.map((e, j) => (
                     <span key={j} className="flex min-w-52 flex-1 items-center gap-2">
@@ -732,12 +769,19 @@ function Lines({ cfg, d, update, list, placeholder, firstRef }: { cfg: Config; d
           );
         })}
       </ol>
+      {d.discounts.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] text-ink-2">전체 할인</span>
+          <DiscountRows rows={d.discounts} onChange={setTxDiscounts} field="discounts" label="전체 할인" bad={badField} />
+        </div>
+      )}
       <ErrText errs={errs} />
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="link" icon="plus" onClick={add}>내역 추가</Button>
         {canDetail && !detail && <Button variant="link" onClick={() => setOpened(true)}>할인·적립</Button>}
+        {detail && <Button variant="link" icon="plus" onClick={() => setTxDiscounts([...d.discounts, EMPTY_DISCOUNT])}>전체 할인 추가</Button>}
         <span className="flex-1" />
-        {many && <span className="text-[13.5px] text-ink-2">합계 <b className="num font-semibold text-ink">{won(total)}</b></span>}
+        {(many || d.discounts.length > 0) && <span className="text-[13.5px] text-ink-2">합계 <b className="num font-semibold text-ink">{won(total)}</b></span>}
       </div>
     </FieldGroup>
   );

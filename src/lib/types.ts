@@ -15,14 +15,19 @@ export interface PayEntry {
 }
 /** earn 필드: {포인트: 적립량} 맵 또는 목록 */
 export type EarnField = Record<string, number> | Array<{ point?: string; to?: string; method?: string; amount?: number; units?: number }>;
+/**
+ * discount 필드 (내역 줄·거래 전체): 할인 하나의 금액, 이름 붙인 할인 {이름: 금액}, 또는 [{name, amount}] 목록
+ * (이름이 없거나 겹치는 할인이 여럿일 때). 금액은 양수이고 낸 금액에서 뺀다
+ */
+export type DiscountField = number | Record<string, number> | Array<{ name?: string; amount: number }>;
 
 /** 한 거래 안의 내역 한 줄 (영수증의 품목처럼) */
 export interface TxLine {
   item?: string;
-  /** 할인 전 가격 (쿠폰할인이 없으면 낸 금액) */
+  /** 할인 전 가격 (할인이 없으면 낸 금액) */
   amount: number;
-  /** 쿠폰할인 (양수). 줄에서 낸 금액 = amount - discount */
-  discount?: number;
+  /** 이 줄의 할인들. 줄에서 낸 금액 = amount - 할인 합계 */
+  discount?: DiscountField;
   /** 이 줄로 받은 적립 {포인트: 적립량}. 거래 전체의 earn 과 따로 적고, 포인트 잔액에는 둘을 합한다 */
   earn?: EarnField;
   [k: string]: unknown;
@@ -35,14 +40,16 @@ export interface Tx {
   type?: TxType | string;
   hidden?: boolean;
   cat?: string;
-  /** 실제 낸 금액 (기준). items 합계와 다르면 차액 줄이 붙는다. 없으면 items 합계 */
+  /** 실제 낸 금액 (기준). items 합계 - 거래 전체 할인과 다르면 차액 줄이 붙는다. 없으면 그 값 */
   amount?: number;
   expr?: string;
   store?: string;
   /** 내역. items 가 있으면 내역 이름을 이어 붙인 요약 */
   item?: string;
-  /** 여러 내역 (2줄 이상이거나 쿠폰할인·적립이 있는 줄일 때만 저장) */
+  /** 여러 내역 (2줄 이상이거나, 할인·적립이 있는 줄이나 거래 전체 할인이 있을 때만 저장) */
   items?: TxLine[];
+  /** 거래(결제) 전체에 붙은 할인들. 내역 줄이 없으면 할인 전 가격 = amount + 할인 합계 */
+  discount?: DiscountField;
   pay?: PayField;
   installments?: number;
   earn?: EarnField;

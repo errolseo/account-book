@@ -8,7 +8,7 @@ import { matchEach, type MatchHit } from './match.ts';
 import type { Config, Tx } from './types.ts';
 
 /** 시트(내역 → 시트 보기)의 열 순서 */
-export const SHEET_COLS = ['date', 'amount', 'cat', 'store', 'item', 'pay', 'memo'] as const;
+export const SHEET_COLS = ['date', 'cat', 'store', 'amount', 'item', 'pay', 'memo'] as const;
 export type SheetCol = (typeof SHEET_COLS)[number];
 
 export const FIELDS = {

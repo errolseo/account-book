@@ -89,8 +89,8 @@ test('draft: 적립 자동 계산은 합계 기준, 이체로 바꾸면 합계�
   const d = toDraft(GROCERY);
   const { tx } = fromDraft(cfg, { ...d, earnTouched: false, earns: [] });
   assert.equal(tx.amount, 14460);
-  assert.deepEqual(flattenLines(d), { lines: [], amount: '14460', item: '우유, 계란, 두부' });
-  assert.deepEqual(flattenLines({ ...d, lines: [{ item: '점심', amount: '1900-1800' }, { item: '', amount: '' }] }), { lines: [], amount: '1900-1800', item: '점심' }, '한 줄이면 적은 그대로');
+  assert.deepEqual(flattenLines(d), { lines: [], discounts: [], amount: '14460', item: '우유, 계란, 두부' });
+  assert.deepEqual(flattenLines({ ...d, lines: [{ item: '점심', amount: '1900-1800' }, { item: '', amount: '' }] }), { lines: [], discounts: [], amount: '1900-1800', item: '점심' }, '한 줄이면 적은 그대로');
 });
 
 test('sheet: 여러 내역 거래의 금액·내역 칸은 바로 고치지 않는다', () => {

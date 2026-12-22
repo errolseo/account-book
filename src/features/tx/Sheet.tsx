@@ -1,4 +1,4 @@
-// 시트 보기: 엑셀처럼 칸에 바로 입력하는 내역 표 (날짜·금액·분류·가게·내역).
+// 시트 보기: 엑셀처럼 칸에 바로 입력하는 내역 표 (날짜·분류·가게·금액·내역).
 // 결제수단·메모는 표에 보이지 않고 뒤에서 저장된다: 새 줄을 추가할 때 같은 가게의 지난 기록에서 가장 많이 쓴 결제수단,
 // 기록이 없으면 가장 최근 결제수단으로 정하고, 고칠 때는 자세히 편집(연필)에서 고친다. 등록되지 않은 결제수단은 연필 자리에 경고로 보인다.
 // 맨 위 줄에 새 내역을 적고 Enter → 추가. 기존 칸을 고치고 Enter/Tab/다른 곳 클릭 → 저장. 읽을 수 없는 값은 칸에 남아 빨갛게 보인다.
@@ -10,7 +10,7 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { num, fmtCellDate, todayStr, nowStr, isDataDate } from '../../lib/util.ts';
 import { periodOf, anchorYm } from '../../lib/period.ts';
-import { txType, catInfo, typeLabel, lineList, lineEarnList, isLined } from '../../lib/model.ts';
+import { txType, catInfo, typeLabel, txLines, lineEarnList, discountList, txDiscounts, isLined, type Discount } from '../../lib/model.ts';
 import { entityName } from '../../lib/ledger.ts';
 import { txTitle } from '../../lib/format.ts';
 import { isMultiCell, SHEET_COLS, type SheetCol } from '../../lib/paste.ts';
@@ -40,17 +40,17 @@ let savedDraft: NewDraft = { ...EMPTY_DRAFT };
 /** '17'처럼 일만 적은 날짜를 읽는 달 (보는 기간, anchorYm) */
 const anchorNow = (now: string) => anchorYm(periodOf(getUI().period), now.slice(0, 10));
 
-/** 표에 보이는 열. 결제수단·메모는 저장만 하고 표에는 보이지 않는다 */
-const COLS = ['date', 'amount', 'cat', 'store', 'item'] as const satisfies readonly SheetCol[];
+/** 표에 보이는 열 (금액은 내역 바로 왼쪽). 결제수단·메모는 저장만 하고 표에는 보이지 않는다 */
+const COLS = ['date', 'cat', 'store', 'amount', 'item'] as const satisfies readonly SheetCol[];
 type Col = (typeof COLS)[number];
 
 /**
  * 열 너비 (표는 고정 배치: 넓은 화면에서는 페이지 폭에 맞추고, 좁은 화면에서만 가로로 민다).
- * 금액 칸은 일곱 자리 금액과 할부·여러 내역 표시가 넉넉히 들어가는 폭. 좁은 화면은 날짜가 짧아서('19일') 가게까지 첫 화면에 보인다.
+ * 금액 칸은 일곱 자리 금액이 넉넉히 들어가는 폭. 좁은 화면은 날짜가 짧고('19일') 금액 칸도 좁혀서 금액까지 첫 화면에 보인다.
  * 터치 화면의 동작 칸은 연필(또는 추가 단추)만큼
  */
 const COL_W: Record<Col | 'acts', string> = {
-  date: 'w-[7.5rem] max-md:w-[4rem]', amount: 'w-[8.5rem]', cat: 'w-[15%] max-md:w-[5.75rem]', store: 'w-[18%] max-md:w-[6rem]', item: '',
+  date: 'w-[7.5rem] max-md:w-[4rem]', amount: 'w-[8.5rem] max-md:w-[5.75rem]', cat: 'w-[15%] max-md:w-[5.75rem]', store: 'w-[18%] max-md:w-[6rem]', item: '',
   acts: 'w-[84px] pointer-coarse:w-[3.75rem]',
 };
 
@@ -283,9 +283,9 @@ function NewRow({ cfg, all }: { cfg: Config; all: Tx[] }) {
   return (
     <tr ref={rowRef} className="bg-accent-wash/50">
       {cell('date', '오늘')}
-      {cell('amount', '금액', { right: true })}
       {cell('cat', '분류', { list: 'dl-sheet-cat' })}
       {cell('store', '가게', { list: 'dl-sheet-store' })}
+      {cell('amount', '금액', { right: true })}
       {cell('item', '내역')}
       <td className="border-b border-line px-1.5 text-right"><Button size="sm" variant="primary" onClick={add} title="추가 (Enter). 결제수단·할부까지 자세히 적으려면 표 밖에서 N">추가</Button></td>
     </tr>
@@ -332,13 +332,10 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
     return (
       <tr data-id={t.id} className={cn(rowCls, 'text-ink-2')}>
         <td className="truncate border-b border-line px-2 py-2 num">{date.value}</td>
-        <td className="border-b border-line px-2 py-2">
-          <span className="flex items-center justify-end gap-1">
-            <small className="text-ink-3">{typeLabel(type)}</small>
-            <span className="truncate num">{num(t.amount ?? t.balance)}</span>
-          </span>
-        </td>
-        <td colSpan={3} className="truncate border-b border-line px-2 py-2">{ttl}{st && <span className="text-ink-3"> {st}</span>}</td>
+        {/* 유형(이체·잔액 설정 …)은 분류·가게 자리에: 금액 칸에는 금액만 (좁은 화면의 금액 칸이 좁다) */}
+        <td colSpan={2} className="truncate border-b border-line px-2 py-2 text-[12.5px] text-ink-3">{typeLabel(type)}</td>
+        <td className="truncate border-b border-line px-2 py-2 text-right num">{num(t.amount ?? t.balance)}</td>
+        <td className="truncate border-b border-line px-2 py-2">{ttl}{st && <span className="text-ink-3"> {st}</span>}</td>
         {acts}
       </tr>
     );
@@ -347,11 +344,15 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
   const knownCat = !unknownCat(cfg, t.cat); // 목록 보기(TxRow)·확인 필요와 같은 기준 ('대분류/소분류'·분류 별칭은 아는 분류)
   const income = kind === 'income';
   const save = (col: SheetCol) => (value: string) => commitCell(t.id, col, value, name);
-  // 내역 줄로 나뉜 거래: 윗줄에 첫 내역, 나머지 내역은 아래 ㄴ 줄로. 줄마다 그 내역의 가격(할인 전)과 쿠폰할인·적립.
-  // 금액·내역은 자세히 편집에서 고친다
-  const lines = lineList(t);
+  // 내역 줄로 나뉜 거래: 윗줄에 첫 내역, 나머지 내역은 아래 ㄴ 줄로. 줄마다 그 내역의 가격(할인 전)과 할인·적립.
+  // 거래 전체 할인은 그 아래 ㄴ 줄마다 (금액은 음수). 금액·내역은 자세히 편집에서 고친다
   const multi = isLined(t);
-  const linesTip = multi ? `${lines.map((l) => `${l.item || '(이름 없음)'}  ${num(l.amount)}${lineNote(cfg, l) ? `  (${lineNote(cfg, l)})` : ''}`).join('\n')}\n\n눌러서 자세히 편집` : undefined;
+  const lines = multi ? txLines(t) : [];
+  const offs = multi ? txDiscounts(t) : [];
+  const linesTip = multi ? [
+    ...lines.map((l) => `${l.item || '(이름 없음)'}  ${num(l.amount)}${lineNote(cfg, l) ? `  (${lineNote(cfg, l)})` : ''}`),
+    ...offs.map((x) => `${offName(x)}  ${num(-x.amount)}`),
+  ].join('\n') + '\n\n눌러서 자세히 편집' : undefined;
   const lineAmount = (l: TxLine) => (
     <LinesCell t={t} col="amount" title={linesTip} className={cn('justify-end num', income && 'text-good-ink')}>
       {num(l.amount)}
@@ -366,9 +367,6 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
     <>
     <tr data-id={t.id} className={rowCls}>
       <Cell col="date" value={date.value} raw={date.raw} rev={rev} label={name} onCommit={save('date')} />
-      {multi
-        ? lineAmount(lines[0])
-        : <Cell col="amount" value={num(t.amount)} raw={rawAmount(t)} rev={rev} label={name} title={t.expr ? `=${t.expr}` : undefined} right className={income ? 'text-good-ink' : undefined} onCommit={save('amount')} />}
       <Cell
         col="cat"
         value={t.cat || ''}
@@ -382,6 +380,9 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
       />
       <Cell col="store" value={t.store || ''} rev={rev} label={name} list="dl-sheet-store" onCommit={save('store')} />
       {multi
+        ? lineAmount(lines[0])
+        : <Cell col="amount" value={num(t.amount)} raw={rawAmount(t)} rev={rev} label={name} title={t.expr ? `=${t.expr}` : undefined} right className={income ? 'text-good-ink' : undefined} onCommit={save('amount')} />}
+      {multi
         ? lineItem(lines[0])
         : <Cell col="item" value={t.item || ''} rev={rev} label={name} onCommit={save('item')} />}
       {acts}
@@ -389,9 +390,20 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
     {multi && lines.slice(1).map((l, i) => (
       <tr key={i} data-line-of={t.id} className={rowCls}>
         <td aria-hidden className="border-b border-line py-2 pl-3 text-ink-3">ㄴ</td>
-        {lineAmount(l)}
         <td colSpan={2} className="border-b border-line" />
+        {lineAmount(l)}
         {lineItem(l)}
+        <td className="border-b border-line" />
+      </tr>
+    ))}
+    {offs.map((x, i) => (
+      <tr key={`off${i}`} data-line-of={t.id} className={rowCls}>
+        <td aria-hidden className="border-b border-line py-2 pl-3 text-ink-3">ㄴ</td>
+        <td colSpan={2} className="border-b border-line" />
+        <LinesCell t={t} col="amount" title={linesTip} className="justify-end num">{num(-x.amount)}</LinesCell>
+        <LinesCell t={t} col="item" title={linesTip}>
+          <span className="truncate">{x.name || '전체 할인'}{x.name && <span className="text-ink-3"> 전체 할인</span>}</span>
+        </LinesCell>
         <td className="border-b border-line" />
       </tr>
     ))}
@@ -399,10 +411,13 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
   );
 });
 
-/** 내역 줄의 쿠폰할인·적립 ('쿠폰 -500 · 마이포인트 +30') */
+/** 할인 한 건의 이름 (이름 없이 적은 할인은 '할인') */
+const offName = (x: Discount) => x.name || '할인';
+
+/** 내역 줄의 할인·적립 ('쿠폰 -500 · 카드할인 -300 · 마이포인트 +30') */
 function lineNote(cfg: Config, l: TxLine): string {
   return [
-    Number(l.discount) ? `쿠폰 -${num(l.discount)}` : '',
+    ...discountList(l.discount).map((x) => `${offName(x)} ${num(-x.amount)}`),
     ...lineEarnList(l).map((e) => `${entityName(cfg, e.point)} ${e.amount < 0 ? '' : '+'}${num(e.amount)}`),
   ].filter(Boolean).join(' · ');
 }

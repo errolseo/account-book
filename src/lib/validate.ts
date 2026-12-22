@@ -3,7 +3,7 @@
 // 오류(error): 앱이 잘못 읽거나 버리는 값. 주의(warn): 읽히기는 하지만 확인할 값.
 import { num, isObj, isDataDate, josa } from './util.ts';
 import { parseAmount } from './expr.ts';
-import { TYPE_LABEL, txType, payList, earnList, lineList, linePaid, catInfo, UNCAT, parseFiles, buildFiles, isDataPath, CONFIG_FILE } from './model.ts';
+import { TYPE_LABEL, txType, payList, earnList, lineList, linePaid, discountTotal, catInfo, UNCAT, parseFiles, buildFiles, isDataPath, CONFIG_FILE } from './model.ts';
 import { findEntity, getAccount, getCard, buildLedger, isCreditCard, billDueGap, inBillWindow, ambiguousKeys, BILL_NOT_CREDIT } from './ledger.ts';
 import type { Config, Tx } from './types.ts';
 
@@ -38,6 +38,13 @@ function rawEarns(earn: unknown): Array<{ point: unknown; amount: unknown }> {
     ? earn.filter(isObj).map((x) => ({ point: x.point ?? x.to ?? x.method, amount: x.amount ?? x.units }))
     : isObj(earn) ? Object.entries(earn).map(([point, amount]) => ({ point: point as unknown, amount })) : [];
   return list.filter((x) => !blank(x.point));
+}
+/** 할인의 항목과 원래 금액 (discountList 가 읽는 항목, 숫자로 바꾸기 전) */
+function rawDiscounts(v: unknown): Array<{ name: string; amount: unknown }> {
+  if (blank(v)) return [];
+  const list = Array.isArray(v) ? v.map((x) => (isObj(x) ? { name: x.name, amount: x.amount } : { name: '', amount: x }))
+    : isObj(v) ? Object.entries(v).map(([name, amount]) => ({ name: name as unknown, amount })) : [{ name: '', amount: v }];
+  return list.map((d) => ({ name: blank(d.name) ? '' : String(d.name), amount: d.amount }));
 }
 
 export interface TxCheckContext {
@@ -131,8 +138,9 @@ function checkType(cfg: Config, t: Tx, type: string, sealed: boolean, err: Repor
       if (hit.major === UNCAT) warn('cat', `알 수 없는 분류: ${show(t.cat)}`);
       else if (hit.kind && hit.kind !== type) warn('cat', `${hit.kind === 'income' ? '수입' : '지출'} 분류가 ${type === 'income' ? '수입' : '지출'}에 쓰였습니다: ${t.cat}`);
     }
-    checkItems(t.items, total, err, warn);
-  }
+    checkDiscount(t.discount, '', 'discount', total, err, warn);
+    checkItems(t.items, total, t.discount, err, warn);
+  } else if (!blank(t.discount)) warn('discount', '할인(discount)은 지출·수입에만 적습니다 (읽지 않습니다)');
   if (t.installments != null) {
     const n = Number(t.installments);
     if (!Number.isInteger(n) || n < 1 || n > 60) warn('installments', `할부 개월 수가 올바르지 않습니다: ${show(t.installments)}`);
@@ -174,8 +182,24 @@ function checkSplit(pay: unknown, total: number | null, err: Report, warn: Repor
   }
 }
 
-/** 여러 내역: 줄 금액·쿠폰할인은 읽을 수 있어야 하고, 합계(줄마다 금액 - 쿠폰할인)가 총액과 다르면 알린다 */
-function checkItems(items: unknown, total: number | null, err: Report, warn: Report) {
+/**
+ * 할인(줄 또는 거래 전체): 금액은 읽을 수 있어야 하고, 낸 금액에서 빼므로 금액(ref: 줄 금액·총액)과 같은 부호다
+ * (결제면 양수, 환불·취소면 음수). 읽을 수 없으면 false. where: 줄의 할인이면 그 줄 이름 ('세제 ')
+ */
+function checkDiscount(v: unknown, where: string, field: string, ref: number | null, err: Report, warn: Report) {
+  let ok = true;
+  const refund = ref != null && ref < 0;
+  for (const d of rawDiscounts(v)) {
+    const what = `${where}${d.name ? `${d.name} ` : ''}${show(d.amount)}`;
+    const a = readable(d.amount);
+    if (a == null) { ok = false; err(field, `할인 금액을 읽을 수 없습니다: ${what}`); }
+    else if (refund ? a > 0 : a < 0) warn(field, `${refund ? '환불·취소의 할인은 음수로' : '할인은 양수로'} 적습니다 (${where ? '줄 ' : ''}금액에서 뺌): ${what}`);
+  }
+  return ok;
+}
+
+/** 여러 내역: 줄 금액·할인은 읽을 수 있어야 하고, 낸 금액의 합계(줄마다 금액 - 줄 할인, 그리고 거래 전체 할인)가 총액과 다르면 알린다 */
+function checkItems(items: unknown, total: number | null, txDiscount: unknown, err: Report, warn: Report) {
   if (items == null) return;
   if (!Array.isArray(items)) { warn('items', 'items는 내역 줄의 배열이어야 합니다'); return; }
   let ok = true;
@@ -185,14 +209,10 @@ function checkItems(items: unknown, total: number | null, err: Report, warn: Rep
       ok = false;
       err('items', !isObj(l) ? `내역 줄이 객체가 아닙니다: ${show(l)}` : a == null ? `내역 금액이 없습니다: ${show(l.item ?? '')}` : `내역 금액을 읽을 수 없습니다: ${show(a)}`);
     }
-    if (isObj(l) && !blank(l.discount)) {
-      const d = readable(l.discount);
-      if (d == null) { ok = false; err('items', `쿠폰할인을 읽을 수 없습니다: ${show(l.item ?? '')} ${show(l.discount)}`); }
-      else if (d < 0) warn('items', `쿠폰할인은 양수로 적습니다 (줄 금액에서 뺌): ${show(l.item ?? '')} ${show(l.discount)}`);
-    }
+    if (isObj(l) && !checkDiscount(l.discount, blank(l.item) ? '' : `${show(l.item)} `, 'items', readable(a), err, warn)) ok = false;
   }
   if (!ok || total == null || !items.length) return;
-  const sum = lineList({ items }).reduce((s, l) => s + linePaid(l), 0);
+  const sum = lineList({ items }).reduce((s, l) => s + linePaid(l), 0) - discountTotal(txDiscount);
   if (Math.abs(sum - total) > 0.5) warn('items', `내역 합계 ${num(sum)}원이 금액 ${num(total)}원과 다릅니다`);
 }
 

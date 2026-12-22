@@ -119,7 +119,7 @@ test('planRows: 적립·품목(차액 줄)·할부를 앱 형식으로', () => {
   assert.ok(p.every((x) => x.add));
 });
 
-test('planRows: 품목마다 할인 전 가격·쿠폰할인·적립 (포인트 이름 → id), 한 품목이어도 쿠폰할인·적립이 있으면 품목으로', () => {
+test('planRows: 품목마다 할인 전 가격·할인·적립 (포인트 이름 → id), 한 품목이어도 할인·적립이 있으면 품목으로', () => {
   const p = plan([], [
     row({ amount: 23400, pay: 'card-a', items: [{ item: '세제', amount: 15900, discount: 2000, earn: { 마이포인트: 139 } }, { item: '휴지', amount: 9500 }] }),
     row({ date: '2026-12-20 13:00', amount: 13900, items: [{ item: '세제', amount: 15900, discount: 2000 }] }),
@@ -133,13 +133,38 @@ test('planRows: 품목마다 할인 전 가격·쿠폰할인·적립 (포인트 
   assert.equal(p[1].tx.amount, 13900);
   assert.deepEqual(p[2].warnings, ['config.json 에 없는 포인트예요: 모르는포인트 (물 적립)']);
   assert.deepEqual(p[3].errors, [
-    'items 의 1번째의 discount(쿠폰할인)는 0 이상의 정수로 적어요',
+    'items 의 1번째의 discount(할인)는 {"할인 이름": 금액} 이나 0 이상의 정수로 적어요',
     'items 의 2번째의 earn 적립량은 양수로 적어요 (pt)',
     'items 의 3번째에 모르는 칸이에요: note (쓸 수 있는 칸: item, amount, discount, earn)',
   ]);
   assert.deepEqual(p[4].tx.items, [{ item: 'A', amount: -8000, discount: -1000 }], '취소는 품목도 음수, 품목 적립은 적지 않는다');
   assert.equal(p[4].tx.amount, -7000);
   assert.ok(p[4].warnings.includes('취소의 품목 적립은 적지 않아요 (원래 결제의 적립을 되돌려요)'));
+});
+
+test('planRows: 품목마다 여러 할인 {이름: 금액}, 결제 전체 할인(discount)', () => {
+  const p = plan([], [
+    row({ amount: 19400, pay: 'card-a', items: [{ item: '세제', amount: 15900, discount: { 상품쿠폰: 2000, ' 카드  즉시할인 ': 1000 } }, { item: '휴지', amount: 9500 }], discount: { 장바구니쿠폰: 3000 } }),
+    row({ date: '2026-12-20 13:00', amount: 9000, item: '점심', discount: { 카드할인: 1000 } }),
+    row({ date: '2026-12-20 14:00', amount: 9000, items: [{ item: '점심', amount: 10000 }], discount: 1000 }),
+    row({ date: '2026-12-20 15:00', items: [{ item: 'A', amount: 1000, discount: { 쿠폰: 0 } }], discount: { 쿠폰: -1 } }),
+    row({ date: '2026-12-20 16:00', discount: [1000] }),
+    row({ date: '2026-12-21 09:00', cancel: true, amount: 9000, items: [{ item: '점심', amount: 10000 }], discount: { 카드할인: 1000 } }),
+    row({ type: 'income', date: '2026-12-25 09:00', pay: 'main', discount: { 쿠폰: 1000 } }),
+  ]);
+  assert.deepEqual(p[0].tx.items, [{ item: '세제', amount: 15900, discount: { 상품쿠폰: 2000, '카드 즉시할인': 1000 } }, { item: '휴지', amount: 9500 }]);
+  assert.deepEqual([p[0].tx.discount, p[0].tx.amount], [{ 장바구니쿠폰: 3000 }, 19400], '합계가 맞으면 차액 줄 없이');
+  assert.deepEqual(p[0].tx.earn, { pt: 194 }, '카드 적립은 낸 금액으로');
+  assert.deepEqual([p[1].tx.items, p[1].tx.item, p[1].tx.discount], [undefined, '점심', { 카드할인: 1000 }], '품목 없이 전체 할인만');
+  assert.deepEqual([p[2].tx.items, p[2].tx.discount], [[{ item: '점심', amount: 10000 }], 1000], '전체 할인이 있으면 품목 하나도 할인 전 가격으로 남긴다');
+  assert.deepEqual(p[3].errors, [
+    'items 의 1번째의 discount(할인) 금액은 0보다 큰 정수로 적어요 (쿠폰)',
+    'discount(결제 전체 할인) 금액은 0보다 큰 정수로 적어요 (쿠폰)',
+  ]);
+  assert.deepEqual(p[4].errors, ['discount(결제 전체 할인)는 {"할인 이름": 금액} 이나 0 이상의 정수로 적어요']);
+  assert.deepEqual([p[5].tx.amount, p[5].tx.items, p[5].tx.discount], [-9000, [{ item: '점심', amount: -10000 }], { 카드할인: -1000 }], '취소는 할인도 음수');
+  assert.equal(p[6].tx.discount, undefined);
+  assert.ok(p[6].warnings.includes('수입에는 할인(discount)을 적지 않아요'));
 });
 
 const existing = [
@@ -293,8 +318,12 @@ test('data:add: --dry-run 은 보여 주기만, 쓰면 새 내역이 든 tx 파�
   assert.match(r.out, /2026-12-10 12:00 쿠팡 30,000원 결제의 취소로 이었어요/);
   put(path.join(dir, 'items.json'), [row({ amount: 23400, pay: 'card-a', store: '쿠팡', items: [{ item: '세제', amount: 15900, discount: 2000, earn: { 마이포인트: 139 } }, { item: '휴지', amount: 9500 }] })]);
   const items = run(['items.json', '--data', 'data', '--dry-run'], { cwd: dir });
-  assert.match(items.out, /^ {7}ㄴ 세제 15,900원 \(쿠폰 -2,000원 · 마이포인트 \+139\)$/m);
+  assert.match(items.out, /^ {7}ㄴ 세제 15,900원 \(할인 -2,000원 · 마이포인트 \+139\)$/m);
   assert.match(items.out, /^ {7}ㄴ 휴지 9,500원$/m);
+  put(path.join(dir, 'stacked.json'), [row({ amount: 19400, pay: 'card-a', store: '쿠팡', items: [{ item: '세제', amount: 15900, discount: { 상품쿠폰: 2000, 카드즉시할인: 1000 } }, { item: '휴지', amount: 9500 }], discount: { 장바구니쿠폰: 3000 } })]);
+  const stacked = run(['stacked.json', '--data', 'data', '--dry-run'], { cwd: dir });
+  assert.match(stacked.out, /^ {7}ㄴ 세제 15,900원 \(상품쿠폰 -2,000원 · 카드즉시할인 -1,000원\)$/m);
+  assert.match(stacked.out, /^ {7}ㄴ 전체 할인: 장바구니쿠폰 -3,000원$/m);
   assert.match(r.out, /더할 내역 2건 · 건너뜀 1건\. --dry-run 이라 쓰지 않았습니다 \(쓸 파일: data\/tx\/2026\.json\)/);
 
   r = run(['rows.json', '--data', 'data'], { cwd: dir });

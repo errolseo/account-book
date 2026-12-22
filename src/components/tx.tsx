@@ -1,7 +1,7 @@
 // 거래 표시 조각: 아이콘, 금액, 결제 칩, 목록 한 줄, 달 경계
 import { memo, type ReactNode } from 'react';
 import { num, won, swon, fmtMD, fmtTime, isDataDate } from '../lib/util.ts';
-import { txType, payList, allEarns, catInfo, extraKeys, lineList, ACCOUNT_KINDS, CARD_KINDS, UNCAT } from '../lib/model.ts';
+import { txType, payList, allEarns, catInfo, extraKeys, ACCOUNT_KINDS, CARD_KINDS, UNCAT } from '../lib/model.ts';
 import { resolve, cycleOf, getAccount } from '../lib/ledger.ts';
 import { fmtUnits, fmtUnitsSigned, unitOf, chainText, txTitle } from '../lib/format.ts';
 import type { Config, Entity, Tx } from '../lib/types.ts';
@@ -115,7 +115,6 @@ export const TxRow = memo(function TxRow({ cfg, t, showDate = false, onOpen, ext
   // 수입의 입금 계좌가 설정에 없으면 시트처럼 알린다 (결제수단은 PayChips 가 '?' 칩으로)
   const oddTo = type === 'income' && resolve(cfg, t.to).kind === 'unknown' ? String(t.to) : '';
   const extras = extraKeys(t).slice(0, 2);
-  const lines = lineList(t);
   const dated = isDataDate(t.date);
   const meta = 'text-[12.5px] text-ink-2';
   return (
@@ -134,7 +133,6 @@ export const TxRow = memo(function TxRow({ cfg, t, showDate = false, onOpen, ext
             {dated && showDate && <span className={meta}>{fmtMD(t.date!)}</span>}
             {dated && fmtTime(t.date) && <span className={meta}>{fmtTime(t.date)}</span>}
             {cat?.sub && (oddCat ? <Chip tone="warn" title={UNKNOWN_CAT_TIP}>{cat.sub}</Chip> : <span className={meta}>{cat.sub}</span>)}
-            {lines.length >= 2 && <Chip tone="outline" title={lines.map((l) => `${l.item || '(이름 없음)'} ${num(l.amount)}`).join('\n')}>내역 {lines.length}개</Chip>}
             <PayChips cfg={cfg} t={t} />
             {oddTo && <Chip tone="warn" title={`등록되지 않은 입금 계좌예요: ${oddTo}. 눌러서 고쳐 주세요`}>{oddTo}?</Chip>}
             {Number(t.installments) > 1 && <Chip>{t.installments}개월</Chip>}

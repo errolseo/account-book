@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { parseFiles, buildFiles, canonicalTx, catIndex, lineList, lineEarnList, txType, CONFIG_FILE } from '../src/lib/model.ts';
+import { parseFiles, buildFiles, canonicalTx, catIndex, lineList, lineEarnList, discountList, discountField, txDiscounts, txType, CONFIG_FILE, type Discount } from '../src/lib/model.ts';
 import { addDays, isObj, newId as makeId, nowStr, readDateText, won } from '../src/lib/util.ts';
 import { entityName, findEntity, getCard, isCreditCard, earnFor, refundEarn } from '../src/lib/ledger.ts';
 import { inferTx, mainPayRef } from '../src/lib/infer.ts';
@@ -26,9 +26,11 @@ const USAGE = `사용법: npm run data:add -- <거래.json> --data <데이터 �
   amount        원 단위 양수 정수. 실제로 낸(받은) 총액 (할인·포인트 사용 뒤, 배송비 포함)
   store         가게·상호를 화면에 적힌 그대로 (받은 돈이면 보낸 곳)
   item          무엇을 샀는지 짧게
-  items         품목별 [{"item": "우유", "amount": 3500, "discount": 500, "earn": {"마이포인트": 30}}, …]
-                amount 는 할인 전 가격, discount 는 그 품목의 쿠폰할인, earn 은 그 품목의 적립 {포인트 이름·id: 적립량}.
-                품목이 둘 이상이거나 쿠폰할인·적립이 있을 때. 품목 합계(가격 - 쿠폰할인)가 amount 와 다르면 차액 줄이 붙습니다
+  items         품목별 [{"item": "우유", "amount": 3500, "discount": {"상품쿠폰": 500, "카드할인": 300}, "earn": {"마이포인트": 30}}, …]
+                amount 는 할인 전 가격, discount 는 그 품목의 할인 {할인 이름: 금액} (이름을 모르면 금액만),
+                earn 은 그 품목의 적립 {포인트 이름·id: 적립량}.
+                품목이 둘 이상이거나 할인·적립이 있을 때. 품목 합계(가격 - 할인) - 전체 할인이 amount 와 다르면 차액 줄이 붙습니다
+  discount      결제 전체에 붙은 할인 {할인 이름: 금액} (장바구니 쿠폰·카드 청구할인 등. 이름을 모르면 금액만)
   pay           결제수단 (수입이면 입금 계좌): config.json 의 id·이름·다른 이름, 없으면 화면에 적힌 그대로
   cat           소분류 이름. 비우면 같은 가게의 지난 기록으로 채웁니다
   type          받은 돈이면 "income" (빼면 지출)
@@ -42,7 +44,7 @@ const USAGE = `사용법: npm run data:add -- <거래.json> --data <데이터 �
 export const CANCEL_NOTE = '결제 취소 · 원래 결제를 찾지 못했습니다';
 /** 취소의 원래 결제를 찾는 기간 (온라인 주문의 취소는 몇 주 뒤에 오기도 한다) */
 const CANCEL_DAYS = 31;
-const KEYS = ['date', 'amount', 'store', 'item', 'items', 'pay', 'cat', 'type', 'cancel', 'installments', 'memo', 'keep'];
+const KEYS = ['date', 'amount', 'store', 'item', 'items', 'discount', 'pay', 'cat', 'type', 'cancel', 'installments', 'memo', 'keep'];
 
 /** 거래 목록의 한 줄을 읽은 것 */
 interface Row {
@@ -52,7 +54,9 @@ interface Row {
   amount: number;
   store: string;
   item: string;
-  items: Array<{ item: string; amount: number; discount: number; earn: Record<string, number> }>;
+  items: Array<{ item: string; amount: number; discount: Discount[]; earn: Record<string, number> }>;
+  /** 결제 전체 할인 */
+  discount: Discount[];
   pay: string;
   installments: number;
   cat: string;
@@ -87,6 +91,22 @@ export interface RowPlan {
 
 const clean = (v: string) => v.replace(/\s+/g, ' ').trim();
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+
+/** discount 칸: 금액 하나(0 이상의 정수) 또는 {할인 이름: 양의 정수}. 틀리면 errors 에 (what: 어느 칸인지) */
+function readDiscount(v: unknown, what: string, errors: string[]): Discount[] {
+  if (v == null || v === 0) return [];
+  if (isInt(v) && v > 0) return [{ name: '', amount: v }];
+  if (isObj(v)) {
+    const out: Discount[] = [];
+    for (const [name, a] of Object.entries(v)) {
+      if (isInt(a) && a > 0) out.push({ name: clean(name), amount: a });
+      else errors.push(`${what} 금액은 0보다 큰 정수로 적어요 (${name})`);
+    }
+    return out;
+  }
+  errors.push(`${what}는 {"할인 이름": 금액} 이나 0 이상의 정수로 적어요`);
+  return [];
+}
 
 /** 목록의 한 줄 → Row. 모르는 칸·모양이 틀린 칸은 문제로 (에이전트가 고쳐 다시 실행한다) */
 function readRow(raw: unknown, now: string): { row: Row | null; errors: string[]; warnings: string[] } {
@@ -139,8 +159,7 @@ function readRow(raw: unknown, now: string): { row: Row | null; errors: string[]
         return;
       }
       for (const k of Object.keys(l)) if (!['item', 'amount', 'discount', 'earn'].includes(k)) errors.push(`${at}에 모르는 칸이에요: ${k} (쓸 수 있는 칸: item, amount, discount, earn)`);
-      const discount = l.discount ?? 0;
-      if (!isInt(discount) || discount < 0) errors.push(`${at}의 discount(쿠폰할인)는 0 이상의 정수로 적어요`);
+      const discount = readDiscount(l.discount, `${at}의 discount(할인)`, errors);
       const earn: Record<string, number> = {};
       if (l.earn != null) {
         if (!isObj(l.earn)) errors.push(`${at}의 earn 은 {"포인트": 적립량} 으로 적어요`);
@@ -149,9 +168,10 @@ function readRow(raw: unknown, now: string): { row: Row | null; errors: string[]
           else errors.push(`${at}의 earn 적립량은 양수로 적어요 (${pt})`);
         }
       }
-      items.push({ item: clean(l.item), amount: l.amount, discount: isInt(discount) ? discount : 0, earn });
+      items.push({ item: clean(l.item), amount: l.amount, discount, earn });
     });
   }
+  const discount = readDiscount(raw.discount, 'discount(결제 전체 할인)', errors);
 
   let installments = 0;
   if (raw.installments != null && raw.installments !== 0 && raw.installments !== 1) {
@@ -161,7 +181,7 @@ function readRow(raw: unknown, now: string): { row: Row | null; errors: string[]
 
   const row: Row = {
     type: type ?? 'expense', cancel, date, amount: isInt(amount) ? amount : 0,
-    store: str('store'), item: str('item'), items, pay: str('pay'), installments, cat: str('cat'), memo: str('memo'), keep: bool('keep'),
+    store: str('store'), item: str('item'), items, discount, pay: str('pay'), installments, cat: str('cat'), memo: str('memo'), keep: bool('keep'),
   };
   return { row: errors.length ? null : row, errors, warnings };
 }
@@ -215,17 +235,22 @@ function rowTx(cfg: Config, history: readonly Tx[], row: Row, id: string, plan: 
     t.type = 'income';
     if (pay) t.to = pay;
     if (row.items.length) plan.warnings.push('수입에는 품목(items)을 적지 않아요');
+    if (row.discount.length) plan.warnings.push('수입에는 할인(discount)을 적지 않아요');
     if (row.installments) plan.warnings.push('수입에는 할부를 적지 않아요');
   } else {
     if (pay) t.pay = pay;
-    // 품목: 합계가 금액과 다르면 canonicalTx 가 차액을 '할인·배송비 등' 줄로 맞춘다
-    // 쿠폰할인·적립이 있는 품목은 한 개여도 품목으로 남긴다. 취소의 품목 적립은 원래 결제의 적립 되돌리기(refundOf)가 맡는다
-    const detail = row.items.some((l) => l.discount || Object.keys(l.earn).length);
+    // 품목: 합계(품목마다 가격 - 할인, 거기서 전체 할인)가 금액과 다르면 canonicalTx 가 차액을 '할인·배송비 등' 줄로 맞춘다
+    // 할인·적립이 있는 품목은 한 개여도 품목으로 남기고, 전체 할인이 있어도 품목을 남긴다 (할인 전 가격).
+    // 취소는 금액·할인 모두 음수. 취소의 품목 적립은 원래 결제의 적립 되돌리기(refundOf)가 맡는다
+    const signed = (list: Discount[]) => discountField(list.map((x) => ({ ...x, amount: sign * x.amount })));
+    t.discount = signed(row.discount);
+    const detail = row.items.some((l) => l.discount.length || Object.keys(l.earn).length);
     if (row.cancel && row.items.some((l) => Object.keys(l.earn).length)) plan.warnings.push('취소의 품목 적립은 적지 않아요 (원래 결제의 적립을 되돌려요)');
-    if (row.items.length >= 2 || detail) {
+    if (row.items.length >= 2 || detail || (row.items.length && row.discount.length)) {
       t.items = row.items.map((l) => {
         const line: Record<string, unknown> = { item: l.item, amount: sign * l.amount };
-        if (l.discount) line.discount = sign * l.discount;
+        const discount = signed(l.discount);
+        if (discount != null) line.discount = discount;
         if (!row.cancel && Object.keys(l.earn).length) {
           line.earn = Object.fromEntries(Object.entries(l.earn).map(([pt, v]) => {
             const ent = findEntity(cfg, pt);
@@ -480,10 +505,13 @@ function describe(cfg: Config, p: RowPlan): string {
   const parts = [t.store, t.cat, ref ? entityName(cfg, ref) : '', t.installments ? `할부 ${t.installments}개월` : '', t.item].filter(Boolean).join(' · ');
   const head = `${String(p.n).padStart(3)}. ${p.add ? '' : '[건너뜀] '}${t.date}  ${kind} ${won(t.amount)}${parts ? `  ${parts}` : ''}`;
   const notes: string[] = [];
+  const off = (x: Discount) => `${x.name || '할인'} -${won(Math.abs(x.amount))}`;
   for (const l of lineList(t)) {
-    const extra = [Number(l.discount) ? `쿠폰 -${won(Math.abs(Number(l.discount)))}` : '', ...lineEarnList(l).map((e) => `${entityName(cfg, e.point)} +${e.amount}`)].filter(Boolean);
+    const extra = [...discountList(l.discount).map(off), ...lineEarnList(l).map((e) => `${entityName(cfg, e.point)} +${e.amount}`)];
     notes.push(`ㄴ ${l.item ?? ''} ${won(l.amount)}${extra.length ? ` (${extra.join(' · ')})` : ''}`);
   }
+  const whole = txDiscounts(t);
+  if (whole.length) notes.push(`ㄴ 전체 할인: ${whole.map(off).join(' · ')}`);
   const brief = (o: Tx) => [o.date, o.store, won(o.amount)].filter(Boolean).join(' ');
   if (p.dupOf) notes.push(`이미 있는 내역과 같아 보여요: ${brief(p.dupOf)} (id ${p.dupOf.id})`);
   if (p.twinOf != null) notes.push(`${p.twinOf}번 줄과 같은 거래로 보여요 (겹쳐 찍은 화면)`);

@@ -125,7 +125,9 @@ test('guessMapping: 머리글 없이 붙여넣기 — 내용과 붙여넣은 칸
   assert.deepEqual(guessMapping(cfg, rows, { year: '2026', month: '2026-12' }).map, ['date', 'amount', 'cat', 'store', 'item', 'pay']);
   assert.deepEqual(guessMapping(cfg, [['12-19', '8000', '라볶이'], ['12-20', '12000', '장보기']], { year: '2026', month: '2026-12' }).map, ['date', 'amount', 'item']);
   // 가게 칸에 두 열을 붙여넣으면 가게·내역
-  assert.deepEqual(guessMapping(cfg, [['김밥집', '라볶이'], ['마트', '장보기']], { startCol: 3 }).map, ['store', 'item']);
+  assert.deepEqual(guessMapping(cfg, [['김밥집', '라볶이'], ['마트', '장보기']], { startCol: 2 }).map, ['store', 'item']);
+  // 금액·내역 칸 순서로 붙여넣은 두 열 (시트에서 금액은 내역 바로 왼쪽)
+  assert.deepEqual(guessMapping(cfg, [['8000', '라볶이'], ['12000', '장보기']], { startCol: 3 }).map, ['amount', 'item']);
   // 2~8만 원대 금액을 엑셀 날짜 일련번호로 읽지 않는다
   assert.deepEqual(guessMapping(cfg, [['2026-12-01', '45000'], ['2026-12-02', '52000']], { year: '2026', month: '2026-12' }).map, ['date', 'amount']);
   // 금액 열이 둘이면 값이 큰 쪽 (번호 열 제외)
