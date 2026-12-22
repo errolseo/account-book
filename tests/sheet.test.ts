@@ -128,6 +128,9 @@ test('guessMapping: 머리글 없이 붙여넣기 — 내용과 붙여넣은 칸
   assert.deepEqual(guessMapping(cfg, [['김밥집', '라볶이'], ['마트', '장보기']], { startCol: 1 }).map, ['store', 'item']);
   // 금액·내역 칸 순서로 붙여넣은 두 열 (시트에서 금액은 내역 바로 왼쪽)
   assert.deepEqual(guessMapping(cfg, [['8000', '라볶이'], ['12000', '장보기']], { startCol: 3 }).map, ['amount', 'item']);
+  // 시트 순서(날짜·가게·분류·금액·내역)로 복사한 줄을 날짜 칸에: 위치대로
+  assert.deepEqual(guessMapping(cfg, [['12-19 13:00', '김밥집', '외식', '8,000', '라볶이'], ['12-20', '마트', '식품', '12000', '장보기']], { year: '2026', month: '2026-12', startCol: 0 }).map, ['date', 'store', 'cat', 'amount', 'item']);
+  assert.deepEqual(guessMapping(cfg, [['12-19 13:00', '라볶이', '외식', '8,000', '김밥집'], ['12-20', '장보기', '식품', '12000', '마트']], { year: '2026', month: '2026-12', startCol: 0 }).map, ['date', 'store', 'cat', 'amount', 'item'], '위치가 맞으면 글자 열은 시트 자리대로');
   // 2~8만 원대 금액을 엑셀 날짜 일련번호로 읽지 않는다
   assert.deepEqual(guessMapping(cfg, [['2026-12-01', '45000'], ['2026-12-02', '52000']], { year: '2026', month: '2026-12' }).map, ['date', 'amount']);
   // 금액 열이 둘이면 값이 큰 쪽 (번호 열 제외)

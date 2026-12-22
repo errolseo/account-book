@@ -144,11 +144,14 @@ export function guessMapping(cfg: Config, rows: string[][], { year, month, start
   const TEXT: PasteField[] = ['cat', 'store', 'item', 'pay', 'memo'];
   const textCount = kinds.filter((k, c) => k === 'text' && map[c] === 'skip').length;
   const order: PasteField[] = used.has('detail') ? ['memo'] : textCount > 1 ? ['store', 'item', 'memo'] : ['item', 'store', 'memo'];
+  // 붙여넣은 칸 위치는 내용으로 정한 열(날짜·금액·분류)이 시트의 그 자리와 맞을 때만 본다 (다른 순서로 복사한 표는 보지 않는다)
+  const at = (c: number) => (startCol != null && startCol >= 0 ? SHEET_COLS[startCol + c] : undefined);
+  const aligned = map.every((f, c) => !(f === 'date' || f === 'amount' || f === 'cat') || at(c) === f);
   kinds.forEach((k, c) => {
     if (k !== 'text' || map[c] !== 'skip') return;
     const h = header ? hdr[c] : null;
     if (h && h !== 'date' && h !== 'amount' && take(c, h)) return;
-    const pos = startCol != null && startCol >= 0 ? SHEET_COLS[startCol + c] : null;
+    const pos = aligned ? at(c) : undefined;
     // 분류는 붙여넣은 칸이 분류 칸일 때만 위치로 (가게 칸에 붙여넣은 '가게·내역' 두 열의 내역을 분류로 보지 않게. 분류 이름이면 1)에서 정해진다)
     if (pos && TEXT.includes(pos) && (pos !== 'cat' || c === 0) && take(c, pos)) return;
     for (const f of order) if (take(c, f)) return;

@@ -7,7 +7,7 @@
 // 줄의 연필·휴지통은 마우스를 올리거나 줄에 포커스가 있을 때만 보인다. 터치 화면은 연필만 늘 보이고, 삭제는 편집 창에서.
 // 좁은 화면은 날짜를 '19일'처럼 짧게 보이고(시각은 편집 창), 표를 덜 민다.
 // 표 안에 세로 스크롤을 두지 않는다: 페이지가 스크롤되고 머리글은 위쪽 바 아래에 붙는다.
-import { memo, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { num, fmtCellDate, todayStr, nowStr, isDataDate } from '../../lib/util.ts';
 import { periodOf, anchorYm } from '../../lib/period.ts';
 import { txType, catInfo, typeLabel, lineList } from '../../lib/model.ts';
@@ -47,20 +47,71 @@ const COLS = ['date', 'store', 'cat', 'amount', 'item'] as const satisfies reado
 type Col = (typeof COLS)[number];
 
 /**
- * 열 너비 (표는 고정 배치: 넓은 화면에서는 페이지 폭에 맞추고, 좁은 화면에서만 가로로 민다).
- * 금액 칸은 일곱 자리 금액이 넉넉히 들어가는 폭. 좁은 화면은 날짜가 짧고('19일') 금액 칸도 좁혀서 금액까지 첫 화면에 보인다.
+ * 열 너비 (표는 고정 배치: 넓은 화면에서는 페이지 폭에 맞추고, 좁은 화면에서만 가로로 민다). 남는 폭은 모두 내역.
+ * 가게는 한글 12자(더 긴 이름은 끝을 …로 줄인다), 분류는 6자(색 표시 포함), 금액은 99,999,999 가 딱 들어가는 폭: 글꼴마다 글자 폭이 달라(맑은 고딕·애플 SD 고딕·Noto)
+ * 그 화면의 칸 글자로 재서 표의 CSS 변수(--col-*)로 정한다 (useColWidths). 재기 전에는 넉넉한 값.
+ * 좁은 화면은 날짜가 짧고('19일') 가게·분류 칸도 좁혀서 금액까지 첫 화면에 보인다.
  * 터치 화면의 동작 칸은 연필(또는 추가 단추)만큼
  */
 const COL_W: Record<Col | 'acts', string> = {
-  date: 'w-[7.5rem] max-md:w-[4rem]', amount: 'w-[8.5rem] max-md:w-[5.75rem]', cat: 'w-[15%] max-md:w-[5.75rem]', store: 'w-[18%] max-md:w-[6rem]', item: '',
+  date: 'w-[7.5rem] max-md:w-[4rem]',
+  store: 'w-[var(--col-store,12rem)] max-md:w-[6rem]',
+  cat: 'w-[var(--col-cat,7.75rem)] max-md:w-[5.75rem]',
+  amount: 'w-[var(--col-amount,6.25rem)]',
+  item: '',
   acts: 'w-[84px] pointer-coarse:w-[3.75rem]',
 };
+/** 폭을 맞출 가장 긴 값: 가게 한글 12자, 분류 6자, 금액 99,999,999 */
+const COL_TEXT = { store: '가'.repeat(12), cat: '가'.repeat(6), amount: '99,999,999' } as const;
+/** 칸 안 여백: 칸(td) 2px씩 + 입력 8px씩. 분류는 색 표시(6px + 10px)도. 반올림 여유 2px */
+const COL_PAD = { store: 22, cat: 38, amount: 22 } as const;
 
-/** 칸 입력. 터치·좁은 화면은 16px (iOS 는 그보다 작은 칸을 누르면 화면을 확대한다) */
+/**
+ * 가게·분류·금액 열 폭을 그 화면의 칸 글자(14px, 터치·좁은 화면은 16px)로 재서 표에 --col-store 등으로 둔다.
+ * 화면 폭(좁은 화면의 글자 크기)·터치 여부가 바뀌면 다시 잰다
+ */
+function useColWidths(ref: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const host = ref.current;
+    if (!host) return;
+    const measure = () => {
+      const box = document.createElement('div');
+      box.setAttribute('aria-hidden', 'true');
+      box.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;left:0;top:0';
+      host.parentElement?.append(box);
+      for (const k of ['store', 'cat', 'amount'] as const) {
+        const span = document.createElement('span');
+        span.className = cn(CELL_TEXT, k === 'amount' && 'num');
+        span.textContent = COL_TEXT[k];
+        box.append(span);
+        host.style.setProperty(`--col-${k}`, `${Math.ceil(span.getBoundingClientRect().width) + COL_PAD[k]}px`);
+      }
+      box.remove();
+    };
+    measure();
+    void document.fonts?.ready.then(measure);
+    const coarse = matchMedia('(pointer: coarse)');
+    window.addEventListener('resize', measure);
+    coarse.addEventListener('change', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+      coarse.removeEventListener('change', measure);
+    };
+  }, [ref]);
+}
+
+/** 칸 글자 크기. 터치·좁은 화면은 16px (iOS 는 그보다 작은 칸을 누르면 화면을 확대한다) */
+const CELL_TEXT = 'text-[14px] max-sm:text-[16px] pointer-coarse:text-[16px]';
+/**
+ * 칸 입력. 자동완성 목록(list) 단추는 숨기고 자리도 없앤다 (크롬은 display:none 만으로는 글자 칸 오른쪽에 그 자리를 남겨 글자가 일찍 잘린다)
+ */
 const cellInput =
-  'block h-9 w-full min-w-0 border-0 bg-transparent px-2 text-[14px] max-sm:text-[16px] pointer-coarse:text-[16px] outline-none placeholder:text-ink-3 ' +
-  'focus:bg-surface focus:shadow-[inset_0_0_0_2px_var(--accent)] rounded-[6px] [&::-webkit-calendar-picker-indicator]:hidden';
+  `block h-9 w-full min-w-0 border-0 bg-transparent px-2 ${CELL_TEXT} outline-none placeholder:text-ink-3 ` +
+  'focus:bg-surface focus:shadow-[inset_0_0_0_2px_var(--accent)] rounded-[6px] ' +
+  '[&::-webkit-calendar-picker-indicator]:hidden! [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:w-0 [&::-webkit-calendar-picker-indicator]:p-0';
 const badCell = 'shadow-[inset_0_0_0_2px_var(--crit)]';
+/** 가게 칸: 열(한글 12자)보다 긴 이름은 끝을 … 로 (고칠 때는 다 보인다) */
+const STORE_CUT = 'text-ellipsis';
 /** 줄 동작(연필·휴지통): 마우스가 있는 화면에서는 줄에 올리거나 포커스가 있을 때만. 자리는 늘 차지해서 아무것도 밀리지 않는다 */
 const reveal = 'transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100';
 
@@ -80,6 +131,7 @@ export function Sheet({ cfg, list, all, monthMarks, filter }: { cfg: Config; lis
   const narrow = useNarrow();
   const dayOnly = narrow && dayOnlyFor(list, monthMarks);
   const tableRef = useRef<HTMLTableElement>(null);
+  useColWidths(tableRef);
 
   // Ctrl/⌘+Z: 칸 밖(삭제한 뒤 등)에 포커스가 있어도 시트의 마지막 변경을 되돌린다. 다른 입력칸·대화상자는 그곳의 되돌리기
   useEffect(() => {
@@ -276,7 +328,7 @@ function NewRow({ cfg, all }: { cfg: Config; all: Tx[] }) {
           onChange={(e) => { typed.current = true; put(c, e.target.value); if (errors[c]) setErrors((x) => ({ ...x, [c]: undefined })); }}
           onKeyDown={(e) => onKeyDown(e, c)}
           onBlur={c === 'store' || c === 'item' ? autofill : undefined}
-          className={cn(cellInput, extra?.right && 'text-right', errors[c] && badCell)}
+          className={cn(cellInput, extra?.right && 'text-right', c === 'store' && STORE_CUT, errors[c] && badCell)}
         />
         {errors[c] && <span id={`${errId}${c}`} className="sr-only">{errors[c]}</span>}
       </div>
@@ -331,10 +383,11 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
   if (kind === 'other') {
     const type = txType(t);
     const [ttl, st] = txTitle(cfg, t);
+    // 포인트·잔액 설정은 그 계좌의 단위: 원이 아니면(포인트 P·마일 등) 숫자만
     return (
       <tr data-id={t.id} className={cn(rowCls, 'text-ink-2')}>
         <td className="truncate border-b border-line px-2 py-2 num">{date.value}</td>
-        {/* 유형(이체·잔액 설정 …)은 분류·가게 자리에: 금액 칸에는 금액만 (좁은 화면의 금액 칸이 좁다) */}
+        {/* 유형(이체·잔액 설정 …)은 가게·분류 자리에: 금액 칸에는 금액만 (좁은 화면의 금액 칸이 좁다) */}
         <td colSpan={2} className="truncate border-b border-line px-2 py-2 text-[12.5px] text-ink-3">{typeLabel(type)}</td>
         <td className="truncate border-b border-line px-2 py-2 text-right num">{num(t.amount ?? t.balance)}</td>
         <td className="truncate border-b border-line px-2 py-2">{ttl}{st && <span className="text-ink-3"> {st}</span>}</td>
@@ -378,7 +431,7 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
     <>
     <tr data-id={t.id} className={rowCls}>
       <Cell col="date" value={date.value} raw={date.raw} rev={rev} label={name} onCommit={save('date')} />
-      <Cell col="store" value={t.store || ''} rev={rev} label={name} list="dl-sheet-store" onCommit={save('store')} />
+      <Cell col="store" value={t.store || ''} rev={rev} label={name} list="dl-sheet-store" className={STORE_CUT} onCommit={save('store')} />
       {lineCats
         ? lineCat(lines[0])
         : (
