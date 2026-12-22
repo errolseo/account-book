@@ -23,6 +23,19 @@ import { Badge } from '../../components/tx.tsx';
 import { Icon } from '../../components/Icon.tsx';
 
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
+
+type PasswordCredentialCtor = new (data: { id: string; password: string }) => Credential;
+/**
+ * 연결에 쓴 토큰을 브라우저의 비밀번호 관리자에 저장할지 묻는다 (아이디는 저장소 소유자).
+ * 저장해 두면 다른 기기의 같은 브라우저 계정에서 토큰 칸을 누를 때 채워진다.
+ * Chrome·Edge 는 여기서 바로 저장 창을 띄우고, PasswordCredential 이 없는 브라우저(Safari·Firefox)는
+ * 칸의 autocomplete(username·current-password)를 보고 알아서 묻는다
+ */
+function offerToSaveToken(owner: string, token: string) {
+  const PC = (globalThis as { PasswordCredential?: PasswordCredentialCtor }).PasswordCredential;
+  if (!PC || !navigator.credentials?.store) return;
+  navigator.credentials.store(new PC({ id: owner, password: token })).catch(() => {});
+}
 type Kind = 'expense' | 'income';
 const keyOf = (kind: Kind) => (kind === 'income' ? 'incomeCategories' : 'categories') as 'categories' | 'incomeCategories';
 
@@ -211,6 +224,7 @@ function TokenDialog({ close }: { close: () => void }) {
     setErr('');
     try {
       await store.setToken(token);
+      if (c) offerToSaveToken(c.owner, token.trim());
       toast('토큰을 바꿨습니다');
       close();
     } catch (ex) {
@@ -231,7 +245,9 @@ function TokenDialog({ close }: { close: () => void }) {
         {c && <><code>{c.owner}/{c.repo}</code>에 쓸 </>}새 토큰을 넣으세요. 이 브라우저의 데이터와 동기화 기록은 그대로 둡니다.{' '}
         <a href={TOKEN_URL} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline underline-offset-2">Fine-grained 토큰 만들기</a>
       </p>
-      <Field label="새 토큰"><Input ref={ref} type="password" value={token} onValueChange={setToken} autoComplete="off" placeholder="github_pat_…" /></Field>
+      {/* 비밀번호 관리자가 어느 저장값(아이디 = 소유자)의 토큰을 바꾸는지 알도록 */}
+      {c && <input type="text" name="username" autoComplete="username" value={c.owner} readOnly hidden />}
+      <Field label="새 토큰"><Input ref={ref} type="password" name="token" value={token} onValueChange={setToken} autoComplete="current-password" placeholder="github_pat_…" /></Field>
       <FormError>{err}</FormError>
     </Modal>
   );
@@ -331,6 +347,7 @@ function ConnectForm() {
       const strategy = plan === 'merge' || plan === 'remote' ? plan : await askConnect({ plan, count: n, from, to: { ...conn, prefix: normPrefix(conn.prefix) }, unsynced });
       if (!strategy) throw new Error('연결을 취소했습니다');
       await store.connect(conn, strategy);
+      offerToSaveToken(conn.owner, conn.token);
       toast(`${info.fullName}에 연결했습니다`);
     } catch (ex) {
       setErr((ex as Error).message);
@@ -347,21 +364,23 @@ function ConnectForm() {
       <ol className="mb-4 flex list-decimal flex-col gap-1 pl-5 text-[13.5px] text-ink-2">
         <li>GitHub에서 <b className="text-ink">private</b> 저장소를 만듭니다 (예: <code>account-book-data</code>).</li>
         <li><a href={TOKEN_URL} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline underline-offset-2">Fine-grained 토큰 만들기</a> → Repository access: <b className="text-ink">Only select repositories</b> → 위 저장소만 선택 → Permissions › Repository › <b className="text-ink">Contents: Read and write</b>.</li>
-        <li>아래에 입력하고 연결합니다. 토큰은 이 브라우저에만 저장되고 api.github.com 외에는 보내지 않아요.</li>
+        <li>아래에 입력하고 연결합니다. 앱은 토큰을 이 브라우저에만 저장하고 api.github.com 외에는 보내지 않아요.</li>
+        <li>브라우저가 비밀번호를 저장할지 물으면 저장해 두세요. 다른 기기에서도 토큰 칸을 누르면 채워져요. (공용 PC에서는 저장하지 마세요)</li>
       </ol>
-      <form onSubmit={connect} autoComplete="off" noValidate>
+      {/* 로그인 폼처럼: 소유자 = 아이디, 토큰 = 비밀번호 (브라우저의 비밀번호 관리자가 저장·채움) */}
+      <form onSubmit={connect} noValidate>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="소유자 (GitHub 사용자명)"><Input value={f.owner} onValueChange={set('owner')} /></Field>
-          <Field label="저장소 이름"><Input value={f.repo} onValueChange={set('repo')} /></Field>
-          <Field label="브랜치"><Input value={f.branch} onValueChange={set('branch')} /></Field>
-          <Field label="폴더 (선택)"><Input value={f.prefix} onValueChange={set('prefix')} placeholder="비우면 저장소 루트" /></Field>
+          <Field label="소유자 (GitHub 사용자명)"><Input name="username" autoComplete="username" value={f.owner} onValueChange={set('owner')} /></Field>
+          <Field label="저장소 이름"><Input autoComplete="off" value={f.repo} onValueChange={set('repo')} /></Field>
+          <Field label="브랜치"><Input autoComplete="off" value={f.branch} onValueChange={set('branch')} /></Field>
+          <Field label="폴더 (선택)"><Input autoComplete="off" value={f.prefix} onValueChange={set('prefix')} placeholder="비우면 저장소 루트" /></Field>
           <Field
             label="토큰"
             className="sm:col-span-2"
             // github.io 는 계정의 모든 Pages 사이트가 한 출처(브라우저 저장 공간)를 같이 쓴다
             hint={pages ? `${host}의 다른 GitHub Pages 사이트도 이 브라우저에 저장된 토큰·데이터를 읽을 수 있어요. 전용 도메인을 권해요.` : undefined}
           >
-            <Input type="password" value={f.token} onValueChange={set('token')} autoComplete="off" placeholder="github_pat_…" />
+            <Input type="password" name="token" value={f.token} onValueChange={set('token')} autoComplete="current-password" placeholder="github_pat_…" />
           </Field>
         </div>
         <FormError>{err}</FormError>
