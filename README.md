@@ -70,7 +70,8 @@ GitHub Pages에서 돌아가는 개인 가계부입니다. 데이터는 **비공
 
 앱은 사진을 읽지 않습니다. 영수증, 카드·은행·간편결제·쇼핑 앱 화면 같은 사진은 데이터 저장소를 연 에이전트 세션(예: Claude Code)에 건네고, 에이전트가 거래를 적어 푸시합니다.
 
-- 에이전트는 아래 [데이터 형식](#데이터-형식)대로 `tx/연도.json`에 한 줄씩 추가합니다. 사진은 저장소에 올리지 않습니다.
+- 데이터 저장소에 `tools/templates/data-repo-CLAUDE.md`를 `CLAUDE.md`로 복사해 두면(앱 저장소 이름만 바꿔서) 에이전트가 그 순서를 따릅니다: 이 저장소를 받아 사진의 거래를 JSON 목록으로 옮기고, `--dry-run` 미리보기를 사용자에게 확인받은 뒤 더하고, `data:check`로 검사해 푸시합니다. 사진과 옮긴 목록은 저장소에 올리지 않습니다.
+- `npm run data:add -- <거래.json> --data <데이터 폴더> [--dry-run]`은 앱과 같은 규칙으로 더합니다. 가게 이름을 지난 기록의 표기로 맞추고, 비운 분류·결제수단은 같은 가게의 지난 기록으로 채우며, 적립을 계산합니다. 이미 있는 내역이나 같은 목록의 앞 줄과 같아 보이는 줄은 건너뜁니다(다른 거래면 그 줄에 `"keep": true`). 취소·환불은 31일 안의 같은 카드·같은 금액 결제에 잇고(`refundOf`) 적립을 되돌립니다. 새 내역이 들어가는 tx 파일만 쓰고 `config.json`과 기존 줄은 그대로 두며, 목록에 틀린 줄이 하나라도 있으면 아무것도 쓰지 않습니다. 칸 목록은 `npm run data:add -- --help`에 있습니다.
 - 앱은 다음 동기화 때(탭으로 돌아올 때, 열어 둔 탭은 10분마다) 받아 오고 '새 내역 N건을 받았어요'를 띄웁니다. 그사이 앱에서 고친 내역과는 거래별로 병합합니다.
 - 감춘 내역은 암호가 있어야 쓸 수 있으므로 에이전트는 일반 내역으로만 추가합니다. 감출 내역은 앱의 편집 창에서 감추기로 바꿉니다.
 
@@ -219,8 +220,8 @@ src/
 ├─ features/     화면별: dashboard, tx(목록·시트·붙여넣기), assets(자산·포인트·카드), stats, settings, editor
 ├─ actions.ts    어디서나 쓰는 동작 (새 기록, 잠금 해제, 계좌 열기 …)
 └─ index.css     디자인 토큰(CSS 변수) → Tailwind 테마
-tools/           엑셀 변환(xlsx_to_json.py), 데이터 파일 만들기(write_data.ts), 데이터 검사(check_data.ts,
-                 templates/check-data.yml)
+tools/           엑셀 변환(xlsx_to_json.py), 데이터 파일 만들기(write_data.ts), 거래 더하기(add_data.ts),
+                 데이터 검사(check_data.ts, templates/check-data.yml), 에이전트 안내서(templates/data-repo-CLAUDE.md)
 ```
 
 색·간격 같은 디자인 값은 `src/index.css`의 CSS 변수에 있고, `@theme inline`으로 Tailwind 클래스(`bg-surface`, `text-ink-2`, `border-line` …)에 연결됩니다. 다크 모드는 같은 변수의 값만 바꿉니다.
