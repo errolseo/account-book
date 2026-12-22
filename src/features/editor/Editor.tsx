@@ -18,7 +18,7 @@ import { Segmented } from '../../components/ui/Segmented.tsx';
 import { Chip, ChipButton } from '../../components/ui/Chip.tsx';
 import { Disclosure } from '../../components/ui/Disclosure.tsx';
 import { toast } from '../../components/ui/Toast.tsx';
-import { cn } from '../../components/ui/cn.ts';
+import { cn, nextCatColor } from '../../components/ui/cn.ts';
 import { EntityIcon } from '../../components/tx.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { NEW_CAT, catGroups, methodGroups, accountOptions } from '../../components/options.ts';
@@ -807,9 +807,7 @@ function AddCategory({ kind, presetMajor, close }: { kind: 'expense' | 'income';
     store.updateConfig((c) => {
       let m = c[key].find((x) => x.name === majorName);
       if (!m) {
-        const used = new Set(c[key].map((x) => x.color));
-        const color = [1, 2, 3, 4, 5, 6, 7, 8].find((n) => !used.has(n)) ?? 0;
-        m = { name: majorName, icon: '·', color, subs: [] };
+        m = { name: majorName, icon: '·', color: nextCatColor(c[key].map((x) => x.color)), subs: [] };
         c[key].push(m);
       }
       m.subs.push(name);

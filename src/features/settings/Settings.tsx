@@ -18,7 +18,8 @@ import { Chip, ChipButton } from '../../components/ui/Chip.tsx';
 import { Modal, FormError, confirmDialog, askPassword } from '../../components/ui/Modal.tsx';
 import { openOverlay } from '../../components/ui/overlay.tsx';
 import { toast } from '../../components/ui/Toast.tsx';
-import { cn, catColor } from '../../components/ui/cn.ts';
+import { cn, colorKey, nextCatColor, type CatColor } from '../../components/ui/cn.ts';
+import { ColorPicker } from '../../components/ui/ColorPicker.tsx';
 import { Badge } from '../../components/tx.tsx';
 import { Icon } from '../../components/Icon.tsx';
 
@@ -540,7 +541,6 @@ function CategoriesSection() {
   );
 }
 
-const COLORS = [1, 2, 3, 4, 5, 6, 7, 8, 0];
 /** 대분류 편집. 번호가 아니라 이름으로 찾는다: 창을 연 사이 다른 기기에서 순서가 바뀌어도 다른 분류를 고치지 않게 */
 function editMajor(kind: Kind, name: string | null) {
   return openOverlay((close) => <MajorDialog kind={kind} orig={name} close={close} />);
@@ -550,16 +550,21 @@ function MajorDialog({ kind, orig, close }: { kind: Kind; orig: string | null; c
   const { store } = useStore();
   const key = keyOf(kind);
   const isNew = orig == null;
-  const [fresh] = useState<Category>(() => ({ name: '', icon: '', color: COLORS.find((n) => !store.config[key].some((c) => c.color === n)) ?? 0, subs: [] }));
+  const [fresh] = useState<Category>(() => ({ name: '', icon: '', color: nextCatColor(store.config[key].map((c) => c.color)), subs: [] }));
   const cat: Category = (isNew ? null : store.config[key].find((c) => c.name === orig)) ?? (isNew ? fresh : { name: orig, subs: [] });
-  const [init] = useState(() => ({ name: cat.name, icon: cat.icon && cat.icon !== '·' ? cat.icon : '', color: cat.color ?? 0, budget: cat.budget ? String(cat.budget) : '', fixed: !!cat.fixed }));
+  const [init] = useState(() => ({ name: cat.name, icon: cat.icon && cat.icon !== '·' ? cat.icon : '', color: (cat.color ?? 0) as CatColor, budget: cat.budget ? String(cat.budget) : '' }));
   const [name, setName] = useState(init.name);
   const [icon, setIcon] = useState(init.icon);
   const [color, setColor] = useState(init.color);
   const [budget, setBudget] = useState(init.budget);
-  const [fixed, setFixed] = useState(init.fixed);
   const [err, setErr] = useState('');
-  const dirty = name !== init.name || icon !== init.icon || color !== init.color || budget !== init.budget || fixed !== init.fixed;
+  const dirty = name !== init.name || icon !== init.icon || colorKey(color) !== colorKey(init.color) || budget !== init.budget;
+  // 다른 대분류가 쓰는 색 (팔레트에 점으로)
+  const [used] = useState(() => {
+    const m = new Map<string, string[]>();
+    for (const c of store.config[key]) if (c.name !== orig) m.set(colorKey(c.color ?? 0), [...(m.get(colorKey(c.color ?? 0)) ?? []), c.name]);
+    return m;
+  });
   const ref = useRef<HTMLInputElement>(null);
   const submit = () => {
     const n = name.trim();
@@ -573,10 +578,10 @@ function MajorDialog({ kind, orig, close }: { kind: Kind; orig: string | null; c
       const next: Category = at >= 0 ? c[key][at] : { name: n, subs: [] };
       next.name = n;
       next.icon = icon.trim() || '·';
-      next.color = color;
+      // 색을 바꾸지 않았으면 파일의 값(번호·글자) 그대로
+      if (colorKey(color) !== colorKey(init.color) || next.color == null) next.color = color;
       if (kind === 'expense') {
         if (b?.value) next.budget = b.value; else delete next.budget;
-        if (fixed) next.fixed = true; else delete next.fixed;
       }
       if (at < 0) c[key].push(next);
     }, `분류 ${isNew ? '추가' : '수정'}: ${n}`);
@@ -600,27 +605,10 @@ function MajorDialog({ kind, orig, close }: { kind: Kind; orig: string | null; c
       <div className="flex flex-col gap-3">
         <Field label="이름"><Input ref={ref} value={name} onValueChange={setName} placeholder="예: 10. Pet" /></Field>
         <Field label="아이콘 (이모지 한 글자)"><Input value={icon} onValueChange={setIcon} maxLength={4} placeholder="🐶" /></Field>
-        <fieldset>
-          <legend className="mb-1.5 text-[13px] font-semibold text-ink-2">색 (분류마다 고정)</legend>
-          <div role="radiogroup" className="flex flex-wrap gap-2">
-            {COLORS.map((n) => (
-              <button
-                key={n}
-                type="button"
-                role="radio"
-                aria-checked={n === color}
-                aria-label={`색 ${n}`}
-                onClick={() => setColor(n)}
-                className={cn('size-8 cursor-pointer rounded-full ring-offset-2 ring-offset-surface transition-shadow', n === color && 'ring-2 ring-ink')}
-                style={{ background: catColor(n) }}
-              />
-            ))}
-          </div>
-        </fieldset>
+        <ColorPicker value={color} onChange={setColor} used={used} preview={<Badge color={color}>{icon.trim() || '·'}</Badge>} />
         {kind === 'expense' && (
           <>
             <Field label="월 예산 (선택)"><Input value={budget} onValueChange={setBudget} inputMode="decimal" placeholder="예: 500000" /></Field>
-            <Checkbox checked={fixed} onCheckedChange={setFixed}>고정 지출로 집계 (대시보드 ‘고정 지출’)</Checkbox>
           </>
         )}
       </div>

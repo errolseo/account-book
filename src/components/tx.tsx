@@ -7,7 +7,7 @@ import { fmtUnits, fmtUnitsSigned, unitOf, chainText, txTitle } from '../lib/for
 import type { Config, Entity, Tx } from '../lib/types.ts';
 import { Icon, ACCOUNT_ICON, CARD_ICON, type IconName } from './Icon.tsx';
 import { Chip } from './ui/Chip.tsx';
-import { cn, catColor } from './ui/cn.ts';
+import { cn, catColor, type CatColor } from './ui/cn.ts';
 
 export function entityIconName(ent: Entity | null | undefined): IconName {
   if (!ent) return 'wallet';
@@ -22,7 +22,7 @@ export function EntityIcon({ ent, className }: { ent: Entity | null | undefined;
 const TYPE_ICON: Record<string, IconName> = { income: 'income', transfer: 'transfer', point: 'star', balance: 'scale', bill: 'receipt' };
 
 /** 둥근 네모 아이콘 (분류 이모지 또는 유형 아이콘) */
-export function Badge({ color, children, size = 'md', className }: { color?: number | 'income' | 'neutral'; children: ReactNode; size?: 'sm' | 'md'; className?: string }) {
+export function Badge({ color, children, size = 'md', className }: { color?: CatColor | 'income' | 'neutral'; children: ReactNode; size?: 'sm' | 'md'; className?: string }) {
   const bg = color === 'income' ? 'color-mix(in srgb, var(--good) 14%, var(--surface))'
     : color === 'neutral' || color == null ? 'var(--surface-2)'
       : `color-mix(in srgb, ${catColor(color)} 16%, var(--surface))`;

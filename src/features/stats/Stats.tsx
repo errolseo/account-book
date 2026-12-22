@@ -9,7 +9,7 @@ import type { Period } from '../../lib/period.ts';
 import type { Category, Config } from '../../lib/types.ts';
 import { useData, usePeriod, setUI, go } from '../../state/hooks.ts';
 import { Card, Tile, Empty } from '../../components/ui/Card.tsx';
-import { cn, catColor } from '../../components/ui/cn.ts';
+import { cn, catColor, type CatColor } from '../../components/ui/cn.ts';
 import type { TipData } from '../../components/ui/Tip.tsx';
 import { ChartCard, Table } from '../../components/ChartCard.tsx';
 import { ColumnChart, RankList, presentMajors, monthlyTrend, type ColumnItem, type RankItem } from '../../components/charts.tsx';
@@ -189,7 +189,7 @@ export function columnItems(cols: Col[], present: Category[], title: (c: Col) =>
       segments: present.map((m) => ({ value: c.byMajor.get(m.name) || 0, color: m.color ?? 0 })),
       tip: {
         t: title(c),
-        r: [[won(c.total), '합계'], ...top.slice(0, 6).map(([v, m]) => [won(v), m.name, m.color ?? 0] as [string, string, number])],
+        r: [[won(c.total), '합계'], ...top.slice(0, 6).map(([v, m]) => [won(v), m.name, m.color ?? 0] as [string, string, CatColor])],
       } as TipData,
     };
   });

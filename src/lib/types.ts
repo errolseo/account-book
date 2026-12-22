@@ -63,7 +63,8 @@ export type TxDraft = Omit<Tx, 'id'> & { id?: string };
 export interface Category {
   name: string;
   icon?: string;
-  color?: number;
+  /** 팔레트 번호(0~17) 또는 '#rrggbb' */
+  color?: number | string;
   subs: string[];
   budget?: number;
   fixed?: boolean;

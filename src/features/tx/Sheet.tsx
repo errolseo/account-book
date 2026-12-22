@@ -22,7 +22,7 @@ import { Button, IconButton } from '../../components/ui/Button.tsx';
 import { toast } from '../../components/ui/Toast.tsx';
 import { hasOverlay } from '../../components/ui/overlay.tsx';
 import { isTypingTarget } from '../../components/ui/keys.ts';
-import { cn, catColor } from '../../components/ui/cn.ts';
+import { cn, catColor, type CatColor } from '../../components/ui/cn.ts';
 import { MonthMark, unknownCat, UNKNOWN_CAT_TIP } from '../../components/tx.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { openPasteDialog } from './PasteDialog.tsx';
@@ -456,7 +456,7 @@ function refocus(s: Spot) {
  */
 function Cell({ col, value, raw, rev, label, onCommit, list, right, warn, title, swatch = null, placeholder, className }: {
   col: SheetCol; value: string; raw?: string; rev: string; label: string; onCommit: (v: string) => Promise<string | null>;
-  list?: string; right?: boolean; warn?: boolean; title?: string; swatch?: number | null; placeholder?: string; className?: string;
+  list?: string; right?: boolean; warn?: boolean; title?: string; swatch?: CatColor | null; placeholder?: string; className?: string;
 }) {
   const [st, setSt] = useState<CellState>(CELL_IDLE);
   const { edit, pending, bad } = st;

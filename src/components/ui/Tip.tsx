@@ -1,9 +1,9 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Tooltip } from '@base-ui/react/tooltip';
-import { catColor } from './cn.ts';
+import { catColor, type CatColor } from './cn.ts';
 
 /** 차트 툴팁 내용: 제목과 [값, 라벨, 색?] 줄들 */
-export interface TipData { t?: string; r: Array<[string, string, number?]> }
+export interface TipData { t?: string; r: Array<[string, string, CatColor?]> }
 
 export function TipContent({ data }: { data: TipData }) {
   return (

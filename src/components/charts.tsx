@@ -5,7 +5,7 @@ import { UNCAT, txType } from '../lib/model.ts';
 import { monthlySeries, monthlyAverage, type Aggregate } from '../lib/analytics.ts';
 import type { Category, Config, Tx } from '../lib/types.ts';
 import { Tip, TipContent, type TipData } from './ui/Tip.tsx';
-import { cn, catColor } from './ui/cn.ts';
+import { cn, catColor, type CatColor } from './ui/cn.ts';
 
 /** 빈 기간의 차트·목록 문구 */
 export const NO_SPENDING = '이 기간의 지출이 없습니다.';
@@ -44,7 +44,7 @@ export function niceScale(max: number, ticks = 4) {
  * 막대 하나. label: 눈금 글자(비어도 됨), aria: 스크린리더가 읽을 이름 (없으면 툴팁 제목 또는 label 뒤에 금액).
  * 눈금이 듬성한 일별 차트도 막대마다 날짜를 읽도록 aria 나 tip.t 를 준다.
  */
-export interface ColumnItem { key: string; label: string; value: number; segments?: Array<{ value: number; color: number }>; tip?: TipData; aria?: string }
+export interface ColumnItem { key: string; label: string; value: number; segments?: Array<{ value: number; color: CatColor }>; tip?: TipData; aria?: string }
 
 /** 막대의 접근 가능한 이름 */
 export const columnName = (it: ColumnItem) => it.aria ?? `${it.tip?.t || it.label} ${won(it.value)}`;
@@ -132,7 +132,7 @@ export function Sparkline({ values, width = 120, height = 36, className }: { val
 }
 
 /** 얇은 구간 막대 (전체를 부분으로 나눔, 글자 없음) */
-export function SegBar({ parts, label = '', className }: { parts: Array<{ name: string; value: number; color: number }>; label?: string; className?: string }) {
+export function SegBar({ parts, label = '', className }: { parts: Array<{ name: string; value: number; color: CatColor }>; label?: string; className?: string }) {
   const total = parts.reduce((s, p) => s + Math.max(0, p.value), 0);
   if (!total) return null;
   return (
@@ -147,7 +147,7 @@ export function SegBar({ parts, label = '', className }: { parts: Array<{ name: 
 }
 
 /** 순위 한 줄. href 가 있으면 그 화면으로 가는 링크 (예: 그 가게의 내역) */
-export interface RankItem { name: string; value: number; key?: string; swatch?: number; sub?: ReactNode; href?: string }
+export interface RankItem { name: string; value: number; key?: string; swatch?: CatColor; sub?: ReactNode; href?: string }
 
 /**
  * 순위 막대 목록 (한 가지 색). href 가 있는 줄은 링크, onPick 을 주면 모든 줄이 버튼, 둘 다 없으면 누를 수 없는 줄.
