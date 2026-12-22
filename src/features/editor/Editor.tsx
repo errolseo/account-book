@@ -315,7 +315,7 @@ function JsonPane({ json, setJson }: { json: string; setJson: (v: string) => voi
         />
         <ErrText errs={errs} />
       </Field>
-      <p className="mt-2 text-xs text-ink-2">주요 키: date, type(expense·income·transfer·point·balance·bill), cat, amount, expr, store, item, {'items(여러 내역: [{ "item", "amount"(할인 전 가격), "discount"(이 줄의 할인), "earn"(이 줄의 적립) }, …])'}, {'discount(할인: 금액 또는 { "이름": 금액, … }. 줄에 적으면 그 줄, 거래에 적으면 결제 전체)'}, pay, installments, earn, from, to, account, tags, memo, hidden, refundOf(환불한 원래 결제의 id)</p>
+      <p className="mt-2 text-xs text-ink-2">주요 키: date, type(expense·income·transfer·point·balance·bill), cat, amount, expr, store, item, {'items(여러 내역: [{ "cat"(이 줄의 분류, 없으면 거래의 cat), "item", "amount"(할인 전 가격), "discount"(이 줄의 할인), "earn"(이 줄의 적립) }, …])'}, {'discount(할인: 금액 또는 { "이름": 금액, … }. 줄에 적으면 그 줄, 거래에 적으면 결제 전체)'}, pay, installments, earn, from, to, account, tags, memo, hidden, refundOf(환불한 원래 결제의 id)</p>
     </>
   );
 }
@@ -445,14 +445,6 @@ function TypeFields({ cfg, d, update, sug, isNew, firstRef }: { cfg: Config; d: 
     const storeList = `dl-store${uid}`, itemList = `dl-item${uid}`;
     return (
       <>
-        <Field label="분류" className={sug.recentCats.length ? full : undefined}>
-          <Select value={d.cat} onChange={(v) => pickCat(v, 'expense')} groups={catGroups(cfg, 'expense')} placeholder="분류 선택" />
-        </Field>
-        {sug.recentCats.length > 0 && (
-          <div className={cn('-mt-1 flex flex-wrap gap-1.5', full)}>
-            {sug.recentCats.map((s) => <ChipButton key={s} on={s === d.cat} onClick={() => update({ cat: s })}>{s}</ChipButton>)}
-          </div>
-        )}
         <Field label="가게" className={full}>
           <Input
             ref={firstRef}
@@ -471,6 +463,19 @@ function TypeFields({ cfg, d, update, sug, isNew, firstRef }: { cfg: Config; d: 
             placeholder="예: CU"
           />
         </Field>
+        {/* 가게 → 분류 → 내역 순. 내역이 둘 이상이면 분류는 내역 줄마다 (Lines) */}
+        {d.lines.length <= 1 && (
+          <>
+            <Field label="분류" className={sug.recentCats.length ? full : undefined}>
+              <Select value={d.cat} onChange={(v) => pickCat(v, 'expense')} groups={catGroups(cfg, 'expense')} placeholder="분류 선택" />
+            </Field>
+            {sug.recentCats.length > 0 && (
+              <div className={cn('-mt-1 flex flex-wrap gap-1.5', full)}>
+                {sug.recentCats.map((s) => <ChipButton key={s} on={s === d.cat} onClick={() => update({ cat: s })}>{s}</ChipButton>)}
+              </div>
+            )}
+          </>
+        )}
         <Lines cfg={cfg} d={d} update={update} list={itemList} placeholder="예: 삼각김밥" />
         <FieldGroup legend="결제" className={full}>
           {d.pays.map((p, i) => (
@@ -528,8 +533,8 @@ function TypeFields({ cfg, d, update, sug, isNew, firstRef }: { cfg: Config; d: 
   if (d.type === 'income') {
     return (
       <>
-        <Field label="분류"><Select value={d.cat} onChange={(v) => pickCat(v, 'income')} groups={catGroups(cfg, 'income')} placeholder="분류 선택" /></Field>
-        <Field label="입금 계좌">{pick('to', (x) => <Select value={d.to} onChange={(v) => update({ to: v })} options={accountOptions(cfg, { includePoints: true })} placeholder="계좌 선택" className={x || undefined} />)}</Field>
+        {d.lines.length <= 1 && <Field label="분류"><Select value={d.cat} onChange={(v) => pickCat(v, 'income')} groups={catGroups(cfg, 'income')} placeholder="분류 선택" /></Field>}
+        <Field label="입금 계좌" className={d.lines.length > 1 ? full : undefined}>{pick('to', (x) => <Select value={d.to} onChange={(v) => update({ to: v })} options={accountOptions(cfg, { includePoints: true })} placeholder="계좌 선택" className={x || undefined} />)}</Field>
         <Lines cfg={cfg} d={d} update={update} placeholder="예: 12월 급여" firstRef={firstRef} />
       </>
     );
@@ -666,8 +671,18 @@ function Lines({ cfg, d, update, list, placeholder, firstRef }: { cfg: Config; d
       return;
     }
     const rest = d.lines.filter((_, j) => j !== i);
-    flushSync(() => update({ lines: rest }, { earn: true }));
+    // 한 줄만 남으면 분류는 다시 위의 분류 칸으로: 남은 줄의 분류를 거래의 분류로
+    if (rest.length === 1) {
+      const { cat = '', ...only } = rest[0];
+      flushSync(() => update({ lines: [only], cat: cat || d.cat }, { earn: true }));
+    } else flushSync(() => update({ lines: rest }, { earn: true }));
     focusLine(Math.min(i, rest.length - 1));
+  };
+  /** 줄의 분류 고르기 (내역이 둘 이상일 때 줄마다). 비워 둔 줄은 거래의 분류(d.cat)를 보인다 */
+  const kind = d.type === 'income' ? 'income' : 'expense';
+  const setCat = async (i: number, v: string) => {
+    const name = v === NEW_CAT ? await addCategory(kind) : v;
+    if (name) set(i, { cat: name });
   };
   const onKeyDown = (i: number, field: 'item' | 'amount') => (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return; // 한글 조합 중
@@ -694,7 +709,17 @@ function Lines({ cfg, d, update, list, placeholder, firstRef }: { cfg: Config; d
           const where = many ? `내역 ${i + 1} ` : '내역 ';
           return (
             <li key={i} className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2">
+              <div className={cn('flex items-center gap-2', many && 'max-sm:flex-wrap')}>
+              {many && (
+                <Select
+                  value={l.cat || d.cat}
+                  onChange={(v) => setCat(i, v)}
+                  groups={catGroups(cfg, kind)}
+                  placeholder="분류 선택"
+                  aria-label={`내역 ${i + 1} 분류`}
+                  className="max-sm:w-full sm:w-36 sm:shrink-0"
+                />
+              )}
               <Input
                 ref={i === 0 ? firstRef : undefined}
                 data-line={i}

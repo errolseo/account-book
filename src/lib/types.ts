@@ -23,6 +23,8 @@ export type DiscountField = number | Record<string, number> | Array<{ name?: str
 
 /** 한 거래 안의 내역 한 줄 (영수증의 품목처럼) */
 export interface TxLine {
+  /** 이 줄의 분류 (소분류). 없으면 거래의 분류(cat) */
+  cat?: string;
   item?: string;
   /** 할인 전 가격 (할인이 없으면 낸 금액) */
   amount: number;

@@ -1,4 +1,4 @@
-// 시트 보기: 엑셀처럼 칸에 바로 입력하는 내역 표 (날짜·분류·가게·금액·내역).
+// 시트 보기: 엑셀처럼 칸에 바로 입력하는 내역 표 (날짜·가게·분류·금액·내역).
 // 결제수단·메모는 표에 보이지 않고 뒤에서 저장된다: 새 줄을 추가할 때 같은 가게의 지난 기록에서 가장 많이 쓴 결제수단,
 // 기록이 없으면 가장 최근 결제수단으로 정하고, 고칠 때는 자세히 편집(연필)에서 고친다. 등록되지 않은 결제수단은 연필 자리에 경고로 보인다.
 // 맨 위 줄에 새 내역을 적고 Enter → 추가. 기존 칸을 고치고 Enter/Tab/다른 곳 클릭 → 저장. 읽을 수 없는 값은 칸에 남아 빨갛게 보인다.
@@ -10,13 +10,15 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { num, fmtCellDate, todayStr, nowStr, isDataDate } from '../../lib/util.ts';
 import { periodOf, anchorYm } from '../../lib/period.ts';
-import { txType, catInfo, typeLabel, txLines, lineEarnList, discountList, txDiscounts, isLined, type Discount } from '../../lib/model.ts';
-import { entityName } from '../../lib/ledger.ts';
-import { txTitle } from '../../lib/format.ts';
+import { txType, catInfo, typeLabel, lineList } from '../../lib/model.ts';
+import { netOf, type NetLine } from '../../lib/net.ts';
+import { Popover } from '@base-ui/react/popover';
+import { entityName, getAccount } from '../../lib/ledger.ts';
+import { txTitle, fmtUnitsSigned } from '../../lib/format.ts';
 import { isMultiCell, SHEET_COLS, type SheetCol } from '../../lib/paste.ts';
 import { EMPTY_DRAFT, SHEET_HEAD, rowKind, rawAmount, draftToTx, fillDraft } from '../../lib/sheet.ts';
 import { store } from '../../lib/store.ts';
-import type { Config, Tx, TxLine } from '../../lib/types.ts';
+import type { Config, Tx } from '../../lib/types.ts';
 import { getUI, getRoute } from '../../state/hooks.ts';
 import { editTx } from '../../actions.ts';
 import { Button, IconButton } from '../../components/ui/Button.tsx';
@@ -25,7 +27,7 @@ import { hasOverlay } from '../../components/ui/overlay.tsx';
 import { isTypingTarget } from '../../components/ui/keys.ts';
 import { cn, catColor, type CatColor } from '../../components/ui/cn.ts';
 import { MonthMark, unknownCat, UNKNOWN_CAT_TIP } from '../../components/tx.tsx';
-import { Icon } from '../../components/Icon.tsx';
+import { Icon, type IconName } from '../../components/Icon.tsx';
 import { openPasteDialog } from './PasteDialog.tsx';
 import { sheetHistory, undoKey, type Step } from './sheetUndo.ts';
 import { flashRow, useFlash, runUndo, undoNow, deleteRow } from './sheetActions.ts';
@@ -40,8 +42,8 @@ let savedDraft: NewDraft = { ...EMPTY_DRAFT };
 /** '17'처럼 일만 적은 날짜를 읽는 달 (보는 기간, anchorYm) */
 const anchorNow = (now: string) => anchorYm(periodOf(getUI().period), now.slice(0, 10));
 
-/** 표에 보이는 열 (금액은 내역 바로 왼쪽). 결제수단·메모는 저장만 하고 표에는 보이지 않는다 */
-const COLS = ['date', 'cat', 'store', 'amount', 'item'] as const satisfies readonly SheetCol[];
+/** 표에 보이는 열: 거래(날짜·가게) 다음에 내역 줄마다의 분류·금액·내역. 결제수단·메모는 저장만 하고 표에는 보이지 않는다 */
+const COLS = ['date', 'store', 'cat', 'amount', 'item'] as const satisfies readonly SheetCol[];
 type Col = (typeof COLS)[number];
 
 /**
@@ -283,8 +285,8 @@ function NewRow({ cfg, all }: { cfg: Config; all: Tx[] }) {
   return (
     <tr ref={rowRef} className="bg-accent-wash/50">
       {cell('date', '오늘')}
-      {cell('cat', '분류', { list: 'dl-sheet-cat' })}
       {cell('store', '가게', { list: 'dl-sheet-store' })}
+      {cell('cat', '분류', { list: 'dl-sheet-cat' })}
       {cell('amount', '금액', { right: true })}
       {cell('item', '내역')}
       <td className="border-b border-line px-1.5 text-right"><Button size="sm" variant="primary" onClick={add} title="추가 (Enter). 결제수단·할부까지 자세히 적으려면 표 밖에서 N">추가</Button></td>
@@ -344,44 +346,57 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
   const knownCat = !unknownCat(cfg, t.cat); // 목록 보기(TxRow)·확인 필요와 같은 기준 ('대분류/소분류'·분류 별칭은 아는 분류)
   const income = kind === 'income';
   const save = (col: SheetCol) => (value: string) => commitCell(t.id, col, value, name);
-  // 내역 줄로 나뉜 거래: 윗줄에 첫 내역, 나머지 내역은 아래 ㄴ 줄로. 줄마다 그 내역의 가격(할인 전)과 할인·적립.
-  // 거래 전체 할인은 그 아래 ㄴ 줄마다 (금액은 음수). 금액·내역은 자세히 편집에서 고친다
-  const multi = isLined(t);
-  const lines = multi ? txLines(t) : [];
-  const offs = multi ? txDiscounts(t) : [];
-  const linesTip = multi ? [
-    ...lines.map((l) => `${l.item || '(이름 없음)'}  ${num(l.amount)}${lineNote(cfg, l) ? `  (${lineNote(cfg, l)})` : ''}`),
-    ...offs.map((x) => `${offName(x)}  ${num(-x.amount)}`),
-  ].join('\n') + '\n\n눌러서 자세히 편집' : undefined;
-  const lineAmount = (l: TxLine) => (
-    <LinesCell t={t} col="amount" title={linesTip} className={cn('justify-end num', income && 'text-good-ink')}>
-      {num(l.amount)}
+  // 금액 칸은 최종 금액: 할인과 적립(원화 가치)까지 뺀 금액 (lib/net.ts). 칸을 고칠 때는 낸 금액(원문)을 고친다.
+  // 내역 줄로 나뉜 거래: 윗줄에 첫 내역, 나머지 내역은 아래 줄에 (가게 자리에 ㄴ). 줄마다 분류·금액·내역.
+  // 거래 전체 할인·적립은 줄마다 나눠 그 줄의 할인·적립으로. 줄의 분류·금액·내역은 자세히 편집에서 고친다
+  // (줄마다 분류를 적지 않았으면 윗줄의 분류 칸은 거래의 분류라 바로 고칠 수 있다)
+  const { net, lines } = netOf(cfg, t);
+  const multi = lines.length > 0;
+  const lineCats = multi && lineList(t).some((l) => l.cat);
+  const lineCat = (l: NetLine) => {
+    const hit = catInfo(cfg, l.cat), odd = unknownCat(cfg, l.cat);
+    return (
+      <LinesCell t={t} col="cat" title={odd ? UNKNOWN_CAT_TIP : hit.major.name} warn={odd} className="gap-2">
+        {l.cat && <i aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: catColor(hit.major.color ?? 0) }} />}
+        <span className="min-w-0 truncate">{l.cat}</span>
+      </LinesCell>
+    );
+  };
+  const lineAmount = (l: NetLine) => (
+    <LinesCell t={t} col="amount" title={EDIT_TIP} className={cn('justify-end num', income && 'text-good-ink')}>
+      {num(l.net)}
     </LinesCell>
   );
-  const lineItem = (l: TxLine) => (
-    <LinesCell t={t} col="item" title={linesTip}>
-      <span className="truncate">{l.item}{lineNote(cfg, l) && <span className="text-ink-3"> {lineNote(cfg, l)}</span>}</span>
-    </LinesCell>
+  // 내역 칸에는 이름만. 할인·적립은 아이콘으로 (누르면 팝업)
+  const lineItem = (l: NetLine) => (
+    <ItemCell t={t} title={EDIT_TIP} text={l.item}>
+      <DetailPop icon="tag" title="할인" rows={l.discounts.map((x) => [x.name || '할인', num(-x.amount)])} />
+      <DetailPop icon="point" title="적립" rows={l.earns.map((e) => [entityName(cfg, e.point), fmtUnitsSigned(getAccount(cfg, e.point), e.amount)])} />
+    </ItemCell>
   );
   return (
     <>
     <tr data-id={t.id} className={rowCls}>
       <Cell col="date" value={date.value} raw={date.raw} rev={rev} label={name} onCommit={save('date')} />
-      <Cell
-        col="cat"
-        value={t.cat || ''}
-        rev={rev}
-        label={name}
-        list="dl-sheet-cat"
-        warn={!knownCat}
-        title={knownCat ? major.name : UNKNOWN_CAT_TIP}
-        swatch={t.cat ? major.color ?? 0 : null}
-        onCommit={save('cat')}
-      />
       <Cell col="store" value={t.store || ''} rev={rev} label={name} list="dl-sheet-store" onCommit={save('store')} />
+      {lineCats
+        ? lineCat(lines[0])
+        : (
+          <Cell
+            col="cat"
+            value={t.cat || ''}
+            rev={rev}
+            label={name}
+            list="dl-sheet-cat"
+            warn={!knownCat}
+            title={knownCat ? major.name : UNKNOWN_CAT_TIP}
+            swatch={t.cat ? major.color ?? 0 : null}
+            onCommit={save('cat')}
+          />
+        )}
       {multi
         ? lineAmount(lines[0])
-        : <Cell col="amount" value={num(t.amount)} raw={rawAmount(t)} rev={rev} label={name} title={t.expr ? `=${t.expr}` : undefined} right className={income ? 'text-good-ink' : undefined} onCommit={save('amount')} />}
+        : <Cell col="amount" value={num(net)} raw={rawAmount(t)} rev={rev} label={name} title={t.expr ? `=${t.expr}` : undefined} right className={income ? 'text-good-ink' : undefined} onCommit={save('amount')} />}
       {multi
         ? lineItem(lines[0])
         : <Cell col="item" value={t.item || ''} rev={rev} label={name} onCommit={save('item')} />}
@@ -389,21 +404,11 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
     </tr>
     {multi && lines.slice(1).map((l, i) => (
       <tr key={i} data-line-of={t.id} className={rowCls}>
-        <td aria-hidden className="border-b border-line py-2 pl-3 text-ink-3">ㄴ</td>
-        <td colSpan={2} className="border-b border-line" />
+        <td className="border-b border-line" />
+        <td aria-hidden className="border-b border-line py-2 pl-2.5 text-ink-3">ㄴ</td>
+        {lineCat(l)}
         {lineAmount(l)}
         {lineItem(l)}
-        <td className="border-b border-line" />
-      </tr>
-    ))}
-    {offs.map((x, i) => (
-      <tr key={`off${i}`} data-line-of={t.id} className={rowCls}>
-        <td aria-hidden className="border-b border-line py-2 pl-3 text-ink-3">ㄴ</td>
-        <td colSpan={2} className="border-b border-line" />
-        <LinesCell t={t} col="amount" title={linesTip} className="justify-end num">{num(-x.amount)}</LinesCell>
-        <LinesCell t={t} col="item" title={linesTip}>
-          <span className="truncate">{x.name || '전체 할인'}{x.name && <span className="text-ink-3"> 전체 할인</span>}</span>
-        </LinesCell>
         <td className="border-b border-line" />
       </tr>
     ))}
@@ -411,21 +416,65 @@ const SheetRow = memo(function SheetRow({ cfg, t, year, flash, narrow, dayOnly }
   );
 });
 
-/** 할인 한 건의 이름 (이름 없이 적은 할인은 '할인') */
-const offName = (x: Discount) => x.name || '할인';
+const EDIT_TIP = '눌러서 자세히 편집';
 
-/** 내역 줄의 할인·적립 ('쿠폰 -500 · 카드할인 -300 · 마이포인트 +30') */
-function lineNote(cfg: Config, l: TxLine): string {
-  return [
-    ...discountList(l.discount).map((x) => `${offName(x)} ${num(-x.amount)}`),
-    ...lineEarnList(l).map((e) => `${entityName(cfg, e.point)} ${e.amount < 0 ? '' : '+'}${num(e.amount)}`),
-  ].filter(Boolean).join(' · ');
-}
-
-/** 칸에서 바로 고칠 수 없는 값 (누르면 자세히 편집). col: 그 열 (줄이 빠져 포커스를 옮길 때 같은 열을 찾는다) */
-function LinesCell({ t, col, title, className, children }: { t: Tx; col: SheetCol; title?: string; className?: string; children: ReactNode }) {
+/**
+ * 여러 내역 줄의 내역 칸: 이름(누르면 자세히 편집)과 그 뒤의 할인·적립 아이콘(DetailPop).
+ * 칸 어디를 눌러도 자세히 편집이고, 아이콘과 팝업 안을 누를 때만 열지 않는다
+ */
+function ItemCell({ t, title, text, children }: { t: Tx; title?: string; text: string; children?: ReactNode }) {
   return (
     <td className="border-b border-line p-0.5">
+      <div onClick={() => editTx(t)} className="flex h-8 min-w-0 cursor-pointer items-center gap-0.5 rounded-[6px] px-1.5 hover:bg-surface-2">
+        <button type="button" data-col="item" title={title} className="min-w-0 cursor-pointer truncate text-left">{text}</button>
+        {children}
+      </div>
+    </td>
+  );
+}
+
+const POP_TONE: Partial<Record<IconName, string>> = { tag: 'text-accent-ink', point: 'text-good-ink' };
+/** 할인·적립 아이콘: 누르면 [이름, 금액] 줄을 팝업으로. 줄이 없으면 그리지 않는다 */
+function DetailPop({ icon, title, rows }: { icon: IconName; title: string; rows: Array<[string, string]> }) {
+  if (!rows.length) return null;
+  return (
+    // 팝업은 포털이지만 React 이벤트는 여기까지 올라온다: 칸의 '자세히 편집'으로 번지지 않게
+    <span onClick={(e) => e.stopPropagation()} className="contents">
+      <Popover.Root>
+        <Popover.Trigger
+          aria-label={`${title} ${rows.length}건 보기`}
+          title={title}
+          className={cn('inline-grid size-6 shrink-0 cursor-pointer place-items-center rounded-[6px] hover:bg-surface data-popup-open:bg-surface', POP_TONE[icon])}
+        >
+          <Icon name={icon} className="size-4" />
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Positioner sideOffset={6} className="z-50">
+            <Popover.Popup className="max-w-[280px] min-w-[160px] origin-[var(--transform-origin)] rounded-[10px] bg-surface px-3 py-2 text-ink shadow-pop ring-1 ring-line outline-none transition-[scale,opacity] duration-100 data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:opacity-0">
+              <Popover.Title className="mb-1 text-xs font-semibold text-ink-2">{title}</Popover.Title>
+              <ul className="flex flex-col gap-0.5 text-[13px]">
+                {rows.map(([name, value], i) => (
+                  <li key={i} className="flex items-baseline justify-between gap-4">
+                    <span className="min-w-0 truncate">{name}</span>
+                    <b className="num shrink-0 font-semibold">{value}</b>
+                  </li>
+                ))}
+              </ul>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+    </span>
+  );
+}
+
+/**
+ * 칸에서 바로 고칠 수 없는 값 (누르면 자세히 편집). col: 그 열 (줄이 빠져 포커스를 옮길 때 같은 열을 찾는다).
+ * warn: 알 수 없는 분류 (고칠 수 있는 칸처럼 노란 바탕)
+ */
+function LinesCell({ t, col, title, warn, className, children }: { t: Tx; col: SheetCol; title?: string; warn?: boolean; className?: string; children: ReactNode }) {
+  return (
+    <td className={cn('border-b border-line p-0.5', warn && 'bg-warn/15')}>
       <button
         type="button"
         data-col={col}

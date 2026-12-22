@@ -133,10 +133,17 @@ function checkType(cfg: Config, t: Tx, type: string, sealed: boolean, err: Repor
         if (!blank(e.amount) && readable(e.amount) == null) err('items', `내역 적립 금액을 읽을 수 없습니다: ${show(e.point)} ${show(e.amount)}`);
       }
     }
-    if (!blank(t.cat)) {
-      const hit = catInfo(cfg, t.cat);
-      if (hit.major === UNCAT) warn('cat', `알 수 없는 분류: ${show(t.cat)}`);
-      else if (hit.kind && hit.kind !== type) warn('cat', `${hit.kind === 'income' ? '수입' : '지출'} 분류가 ${type === 'income' ? '수입' : '지출'}에 쓰였습니다: ${t.cat}`);
+    const checkCat = (field: string, cat: unknown, where: string) => {
+      if (blank(cat)) return;
+      const hit = catInfo(cfg, cat);
+      if (hit.major === UNCAT) warn(field, `${where}알 수 없는 분류: ${show(cat)}`);
+      else if (hit.kind && hit.kind !== type) warn(field, `${where}${hit.kind === 'income' ? '수입' : '지출'} 분류가 ${type === 'income' ? '수입' : '지출'}에 쓰였습니다: ${show(cat)}`);
+    };
+    checkCat('cat', t.cat, '');
+    // 내역 줄마다 적은 분류
+    for (const l of Array.isArray(t.items) ? t.items.filter(isObj) : []) {
+      if (l.cat != null && typeof l.cat !== 'string') warn('items', `내역 분류는 글자여야 합니다: ${show(l.cat)}`);
+      else checkCat('items', l.cat, `내역${blank(l.item) ? '' : ` ${show(l.item)}`}: `);
     }
     checkDiscount(t.discount, '', 'discount', total, err, warn);
     checkItems(t.items, total, t.discount, err, warn);

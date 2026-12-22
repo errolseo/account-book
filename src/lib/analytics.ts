@@ -1,6 +1,7 @@
 // 집계·검색: 기간별 지출 합계, 분류/가게/결제수단별, 월별 추이, 월평균, 진행 중인 기간, 검색어 해석
 
-import { txType, payList, allEarns, catInfo, extraKeys } from './model.ts';
+import { txType, payList, allEarns, catInfo, extraKeys, txCats } from './model.ts';
+import { catShares } from './net.ts';
 import { resolve, entityName, type AccountState, type Ledger } from './ledger.ts';
 import { elapsedOf, previousOf, type Period } from './period.ts';
 import { monthAdd, daysInYm, addDays, normStore } from './util.ts';
@@ -79,13 +80,17 @@ export function aggregate(cfg: Config, txs: Tx[], { from, to }: { from?: string;
     r.count++;
     if (t.hidden) r.hiddenTotal += amt;
     const { cat, store } = fill(t);
-    const { major, sub } = catInfo(cfg, cat);
-    let M = r.byMajor.get(major.name);
-    if (!M) r.byMajor.set(major.name, (M = { major, total: 0, count: 0, subs: new Map() }));
-    M.total += amt;
-    M.count++;
-    add(M.subs, sub || '(소분류 없음)', amt);
-    add(r.bySub, sub || major.name, amt);
+    // 내역 줄마다 분류를 적은 거래는 줄마다 낸 금액을 그 분류로 (건수는 대분류마다 한 번)
+    const counted = new Set<string>();
+    for (const [c, a] of catShares(t, cat ?? '')) {
+      const { major, sub } = catInfo(cfg, c);
+      let M = r.byMajor.get(major.name);
+      if (!M) r.byMajor.set(major.name, (M = { major, total: 0, count: 0, subs: new Map() }));
+      M.total += a;
+      if (!counted.has(major.name)) { counted.add(major.name); M.count++; }
+      add(M.subs, sub || '(소분류 없음)', a);
+      add(r.bySub, sub || major.name, a);
+    }
     add(r.byDay, d, amt);
     if (store) stores.add(String(store), amt);
     const pays = payList(t);
@@ -116,7 +121,7 @@ export function monthlySeries(cfg: Config, txs: Tx[], endYm: string, n = 12): Mo
     const amt = Number(t.amount) || 0;
     rows[i].total += amt;
     rows[i].count++;
-    add(rows[i].byMajor, catInfo(cfg, fill(t).cat).major.name, amt);
+    for (const [c, a] of catShares(t, fill(t).cat ?? '')) add(rows[i].byMajor, catInfo(cfg, c).major.name, a);
   }
   return rows;
 }
@@ -163,7 +168,7 @@ export function dailySeries(cfg: Config, txs: Tx[], ym: string): DayRow[] {
     const amt = Number(t.amount) || 0;
     row.total += amt;
     row.count++;
-    add(row.byMajor, catInfo(cfg, fill(t).cat).major.name, amt);
+    for (const [c, a] of catShares(t, fill(t).cat ?? '')) add(row.byMajor, catInfo(cfg, c).major.name, a);
   }
   return rows;
 }
@@ -255,13 +260,16 @@ export function parseQuery(q: unknown): QueryToken[] {
 
 const flat = (v: unknown) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)).toLowerCase();
 
+/** 검색할 분류: 거래의 분류(비었으면 미분류)와 내역 줄마다 적은 분류, 그 대분류 */
+const catText = (cfg: Config, t: Tx) => [...new Set([t.cat ?? '', ...txCats(t)])].map((c) => `${c} ${catInfo(cfg, c).major.name}`).join(' ');
+
 function haystack(cfg: Config, t: Tx) {
-  const { major } = catInfo(cfg, t.cat);
+  const cats = catText(cfg, t);
   const pays = payList(t).map((p) => `${p.method} ${entityName(cfg, p.method)}`).join(' ');
   const earns = allEarns(t).map((e) => `${e.point} ${entityName(cfg, e.point)}`).join(' ');
   const refs = (['account', 'from', 'to', 'card'] as const).map((k) => (t[k] != null ? `${t[k]} ${entityName(cfg, t[k])}` : '')).join(' ');
   const extra = extraKeys(t).map((k) => `${k} ${flat(t[k])}`).join(' ');
-  return [t.store, t.item, t.memo, t.cat, major.name, flat(t.tags), t.expr, pays, earns, refs, extra]
+  return [t.store, t.item, t.memo, cats, flat(t.tags), t.expr, pays, earns, refs, extra]
     .map(flat).join(' \u0001 ');
 }
 
@@ -276,7 +284,7 @@ export function matchTx(cfg: Config, t: Tx, parsed: QueryToken[]) {
     } else if (q.key) {
       let v: unknown = t[q.key];
       if (q.key === 'pay') v = payList(t).map((p) => `${p.method} ${entityName(cfg, p.method)}`).join(' ');
-      if (q.key === 'cat') v = `${t.cat ?? ''} ${catInfo(cfg, t.cat).major.name}`;
+      if (q.key === 'cat') v = catText(cfg, t);
       ok = flat(v).includes(q.text);
     } else {
       hay ??= haystack(cfg, t);

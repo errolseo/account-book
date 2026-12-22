@@ -8,7 +8,7 @@ import { matchEach, type MatchHit } from './match.ts';
 import type { Config, Tx } from './types.ts';
 
 /** 시트(내역 → 시트 보기)의 열 순서 */
-export const SHEET_COLS = ['date', 'cat', 'store', 'amount', 'item', 'pay', 'memo'] as const;
+export const SHEET_COLS = ['date', 'store', 'cat', 'amount', 'item', 'pay', 'memo'] as const;
 export type SheetCol = (typeof SHEET_COLS)[number];
 
 export const FIELDS = {
@@ -149,7 +149,8 @@ export function guessMapping(cfg: Config, rows: string[][], { year, month, start
     const h = header ? hdr[c] : null;
     if (h && h !== 'date' && h !== 'amount' && take(c, h)) return;
     const pos = startCol != null && startCol >= 0 ? SHEET_COLS[startCol + c] : null;
-    if (pos && TEXT.includes(pos) && take(c, pos)) return;
+    // 분류는 붙여넣은 칸이 분류 칸일 때만 위치로 (가게 칸에 붙여넣은 '가게·내역' 두 열의 내역을 분류로 보지 않게. 분류 이름이면 1)에서 정해진다)
+    if (pos && TEXT.includes(pos) && (pos !== 'cat' || c === 0) && take(c, pos)) return;
     for (const f of order) if (take(c, f)) return;
   });
   return { header, map };

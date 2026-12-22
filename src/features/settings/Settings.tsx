@@ -1,7 +1,7 @@
 // 설정: GitHub 데이터 저장소 연결, 감춘 내역 암호, 분류 관리, 백업/가져오기, 원본 JSON 편집, 화면
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { num, todayStr, isObj, same, josa } from '../../lib/util.ts';
-import { prettyJSON, normalizeConfig, normPrefix } from '../../lib/model.ts';
+import { prettyJSON, normalizeConfig, normPrefix, txCats, renameCat } from '../../lib/model.ts';
 import { merge3 } from '../../lib/merge.ts';
 import { store as dataStore, NeedVaultError, VaultMismatchError, type Problem, type RepoId } from '../../lib/store.ts';
 import { DEMO_PASSWORD } from '../../lib/demo.ts';
@@ -491,7 +491,7 @@ function CategoriesSection() {
   const [kind, setKind] = useState<Kind>('expense');
   const counts = useMemo(() => {
     const m = new Map<string, number>();
-    for (const t of store.viewTxs()) if (t.cat) m.set(t.cat, (m.get(t.cat) || 0) + 1);
+    for (const t of store.viewTxs()) for (const c of txCats(t)) m.set(c, (m.get(c) || 0) + 1); // 내역 줄마다 적은 분류도
     return m;
   }, [version]);
   const cats = store.config[keyOf(kind)];
@@ -613,7 +613,7 @@ function SubDialog({ kind, major, sub, close }: { kind: Kind; major: string; sub
   const cats = store.config[key];
   const isNew = sub == null;
   const old = sub ?? '';
-  const used = useMemo(() => (old ? store.viewTxs().filter((t) => t.cat === old).length : 0), [old, store]);
+  const used = useMemo(() => (old ? store.viewTxs().filter((t) => txCats(t).includes(old)).length : 0), [old, store]);
   const allSubs = [...store.config.categories, ...store.config.incomeCategories].flatMap((c) => c.subs);
   const [name, setName] = useState(old);
   const [to, setTo] = useState(major);
@@ -639,7 +639,7 @@ function SubDialog({ kind, major, sub, close }: { kind: Kind; major: string; sub
       if (!isNew && n !== old && store.hiddenCount && (!store.unlocked || store.changingPassword)) c.catAliases = { ...(c.catAliases || {}), [old]: n };
     }, isNew ? `소분류 추가: ${n}` : `소분류 수정: ${old} → ${n}`);
     if (!isNew && n !== old) {
-      const cnt = await store.rewriteTxs((t) => (t.cat === old ? { ...t, cat: n } : null), `분류 이름 변경 ${old} → ${n}`);
+      const cnt = await store.rewriteTxs((t) => renameCat(t, old, n), `분류 이름 변경 ${old} → ${n}`);
       toast(`이름을 바꾸고 거래 ${cnt}건에 반영했습니다`);
     }
     close();
@@ -652,7 +652,7 @@ function SubDialog({ kind, major, sub, close }: { kind: Kind; major: string; sub
       target = pick;
     } else if (!(await confirmDialog({ title: '삭제', message: `'${old}'${josa(old, '을/를')} 삭제할까요?`, ok: '삭제', danger: true }))) return;
     store.updateConfig((c) => { for (const m of c[key]) m.subs = m.subs.filter((s) => s !== old); }, `소분류 삭제: ${old}`);
-    if (target) await store.rewriteTxs((t) => (t.cat === old ? { ...t, cat: target } : null), `분류 이동 ${old} → ${target}`);
+    if (target) await store.rewriteTxs((t) => renameCat(t, old, target), `분류 이동 ${old} → ${target}`);
     close();
   };
   return (

@@ -26,7 +26,8 @@ const USAGE = `사용법: npm run data:add -- <거래.json> --data <데이터 �
   amount        원 단위 양수 정수. 실제로 낸(받은) 총액 (할인·포인트 사용 뒤, 배송비 포함)
   store         가게·상호를 화면에 적힌 그대로 (받은 돈이면 보낸 곳)
   item          무엇을 샀는지 짧게
-  items         품목별 [{"item": "우유", "amount": 3500, "discount": {"상품쿠폰": 500, "카드할인": 300}, "earn": {"마이포인트": 30}}, …]
+  items         품목별 [{"cat": "유제품", "item": "우유", "amount": 3500, "discount": {"상품쿠폰": 500, "카드할인": 300}, "earn": {"마이포인트": 30}}, …]
+                cat 은 그 품목의 소분류 (한 결제에 분류가 다른 품목이 섞여 있을 때. 빼면 거래의 cat),
                 amount 는 할인 전 가격, discount 는 그 품목의 할인 {할인 이름: 금액} (이름을 모르면 금액만),
                 earn 은 그 품목의 적립 {포인트 이름·id: 적립량}.
                 품목이 둘 이상이거나 할인·적립이 있을 때. 품목 합계(가격 - 할인) - 전체 할인이 amount 와 다르면 차액 줄이 붙습니다
@@ -54,7 +55,7 @@ interface Row {
   amount: number;
   store: string;
   item: string;
-  items: Array<{ item: string; amount: number; discount: Discount[]; earn: Record<string, number> }>;
+  items: Array<{ cat: string; item: string; amount: number; discount: Discount[]; earn: Record<string, number> }>;
   /** 결제 전체 할인 */
   discount: Discount[];
   pay: string;
@@ -158,7 +159,8 @@ function readRow(raw: unknown, now: string): { row: Row | null; errors: string[]
         errors.push(`${at}는 {"item": "이름", "amount": 정수} 로 적어요`);
         return;
       }
-      for (const k of Object.keys(l)) if (!['item', 'amount', 'discount', 'earn'].includes(k)) errors.push(`${at}에 모르는 칸이에요: ${k} (쓸 수 있는 칸: item, amount, discount, earn)`);
+      for (const k of Object.keys(l)) if (!['cat', 'item', 'amount', 'discount', 'earn'].includes(k)) errors.push(`${at}에 모르는 칸이에요: ${k} (쓸 수 있는 칸: cat, item, amount, discount, earn)`);
+      if (l.cat != null && typeof l.cat !== 'string') errors.push(`${at}의 cat 은 소분류 이름(글자)으로 적어요`);
       const discount = readDiscount(l.discount, `${at}의 discount(할인)`, errors);
       const earn: Record<string, number> = {};
       if (l.earn != null) {
@@ -168,7 +170,7 @@ function readRow(raw: unknown, now: string): { row: Row | null; errors: string[]
           else errors.push(`${at}의 earn 적립량은 양수로 적어요 (${pt})`);
         }
       }
-      items.push({ item: clean(l.item), amount: l.amount, discount, earn });
+      items.push({ cat: typeof l.cat === 'string' ? clean(l.cat) : '', item: clean(l.item), amount: l.amount, discount, earn });
     });
   }
   const discount = readDiscount(raw.discount, 'discount(결제 전체 할인)', errors);
@@ -248,7 +250,10 @@ function rowTx(cfg: Config, history: readonly Tx[], row: Row, id: string, plan: 
     if (row.cancel && row.items.some((l) => Object.keys(l.earn).length)) plan.warnings.push('취소의 품목 적립은 적지 않아요 (원래 결제의 적립을 되돌려요)');
     if (row.items.length >= 2 || detail || (row.items.length && row.discount.length)) {
       t.items = row.items.map((l) => {
-        const line: Record<string, unknown> = { item: l.item, amount: sign * l.amount };
+        // 품목의 분류: 그 유형의 소분류만 (거래의 분류와 같으면 canonicalTx 가 뺀다)
+        const cat = subOf(cfg, row.type, l.cat);
+        if (l.cat && !cat) plan.warnings.push(`지출 분류에 없는 이름이라 비웠어요: ${l.cat} (${l.item})`);
+        const line: Record<string, unknown> = cat ? { cat, item: l.item, amount: sign * l.amount } : { item: l.item, amount: sign * l.amount };
         const discount = signed(l.discount);
         if (discount != null) line.discount = discount;
         if (!row.cancel && Object.keys(l.earn).length) {
@@ -261,7 +266,13 @@ function rowTx(cfg: Config, history: readonly Tx[], row: Row, id: string, plan: 
         }
         return line;
       });
-    } else if (row.items.length === 1 && !t.item) t.item = row.items[0].item;
+    } else if (row.items.length === 1) {
+      if (!t.item) t.item = row.items[0].item;
+      // 품목 하나에 적은 분류는 거래의 분류로 (지난 기록보다 먼저: 그 품목을 보고 고른 분류)
+      const one = subOf(cfg, row.type, row.items[0].cat);
+      if (one) t.cat = one;
+      else if (row.items[0].cat) plan.warnings.push(`지출 분류에 없는 이름이라 비웠어요: ${row.items[0].cat} (${row.items[0].item})`);
+    }
     if (row.installments && !row.cancel) {
       if (isCreditCard(getCard(cfg, pay))) t.installments = row.installments;
       else plan.warnings.push(`할부 ${row.installments}개월은 신용카드에만 적어요 (빼고 더해요)`);
@@ -508,7 +519,7 @@ function describe(cfg: Config, p: RowPlan): string {
   const off = (x: Discount) => `${x.name || '할인'} -${won(Math.abs(x.amount))}`;
   for (const l of lineList(t)) {
     const extra = [...discountList(l.discount).map(off), ...lineEarnList(l).map((e) => `${entityName(cfg, e.point)} +${e.amount}`)];
-    notes.push(`ㄴ ${l.item ?? ''} ${won(l.amount)}${extra.length ? ` (${extra.join(' · ')})` : ''}`);
+    notes.push(`ㄴ ${l.cat ? `${l.cat} · ` : ''}${l.item ?? ''} ${won(l.amount)}${extra.length ? ` (${extra.join(' · ')})` : ''}`);
   }
   const whole = txDiscounts(t);
   if (whole.length) notes.push(`ㄴ 전체 할인: ${whole.map(off).join(' · ')}`);

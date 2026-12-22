@@ -127,12 +127,31 @@ export function lineList(t: { items?: unknown }): TxLine[] {
     const line: TxLine = { ...raw, amount: Number(amount) || 0 };
     const item = String(raw.item ?? '').trim();
     if (item) line.item = item; else delete line.item;
+    const cat = typeof raw.cat === 'string' ? raw.cat.trim() : '';
+    if (cat) line.cat = cat; else delete line.cat;
     if (raw.discount == null || raw.discount === '') delete line.discount;
     else line.discount = numDiscount(raw.discount, (x) => amountOf(x)) as DiscountField;
     return line;
   });
 }
 
+/** 줄의 분류: 줄에 적은 분류, 없으면 거래의 분류 */
+export const lineCat = (l: Pick<TxLine, 'cat'>, t: { cat?: unknown }) => l.cat || (typeof t.cat === 'string' ? t.cat : '');
+/** 거래의 분류들: 거래의 분류와 줄마다 적은 분류 (겹치지 않게, 빈 것은 빼고) */
+export function txCats(t: { cat?: unknown; items?: unknown }): string[] {
+  const own = typeof t.cat === 'string' && t.cat ? [t.cat] : [];
+  return [...new Set([...own, ...lineList(t).map((l) => l.cat ?? '').filter(Boolean)])];
+}
+/** 분류 이름 바꾸기: 거래의 분류와 내역 줄마다 적은 분류에서 from → to. 바꿀 것이 없으면 null */
+export function renameCat<T extends { cat?: unknown; items?: unknown }>(t: T, from: string, to: string): T | null {
+  const items = Array.isArray(t.items) ? t.items : null;
+  const inLines = !!items?.some((l) => isObj(l) && l.cat === from);
+  if (t.cat !== from && !inLines) return null;
+  const out: T = { ...t };
+  if (t.cat === from) out.cat = to;
+  if (inLines) out.items = items!.map((l) => (isObj(l) && l.cat === from ? { ...l, cat: to } : l));
+  return out;
+}
 /** 줄에서 실제로 낸 금액: 할인 전 가격 - 이 줄의 할인 합계 */
 export const linePaid = (l: Pick<TxLine, 'amount' | 'discount'>) => l.amount - discountTotal(l.discount);
 /** 줄의 적립 [{point, amount}] */
@@ -199,6 +218,12 @@ function withLines<T extends Record<string, unknown>>(t: T): T {
     else if (lines[i].amount + diff) lines[i] = { ...lines[i], amount: lines[i].amount + diff };
     else lines.splice(i, 1);
   }
+  // 분류: 거래의 분류가 없으면 첫 줄의 분류, 줄이 모두 같은 분류면 그 분류. 줄의 분류는 거래의 분류와 다를 때만 남긴다
+  let cat = (typeof t.cat === 'string' && t.cat.trim()) || lines.find((l) => l.cat)?.cat;
+  const cats = new Set(lines.map((l) => l.cat || cat));
+  if (cats.size === 1) cat = [...cats][0];
+  if (cat) out.cat = cat;
+  for (const l of lines) if (l.cat === cat) delete l.cat;
   if (lines.length >= 2 || lines.some(lineHasDetail) || (lines.length && txDiscounts(t).length)) {
     out.items = lines;
     if (missing) out.amount = lineTotal(lines, t);

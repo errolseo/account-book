@@ -1,7 +1,7 @@
 // 내역 목록에 보일 거래 고르기 (화면과 떼어 둔 순수 함수): 범위(기간·하루·모든 기간·날짜 확인 필요)와 조건,
 // 다른 기간에서 맞는 수, 한 건이 지금 목록에 보이는지(빠지면 알릴 글), 날짜별 묶음·하루 합계, 빈 화면 글, 기간을 바꿀 때 지울 경로 조건
 import { num, swon, isDataDate, normStore, fmtMonth, fmtDay } from '../../lib/util.ts';
-import { txType, catInfo } from '../../lib/model.ts';
+import { txType, catInfo, txCats } from '../../lib/model.ts';
 import { parseQuery, matchTx, touches } from '../../lib/analytics.ts';
 import type { Period } from '../../lib/period.ts';
 import type { Config, Tx } from '../../lib/types.ts';
@@ -86,7 +86,7 @@ function matcher(cfg: Config, f: ListFilter, find?: Find) {
   const type = hasType(f) ? f.type : null;
   const store = f.store ? storeKey(f.store) : null;
   return (t: Tx) => (!type || txType(t) === type)
-    && (!f.cat || inCat(cfg, t.cat, f.cat))
+    && (!f.cat || [t.cat, ...txCats(t)].some((c) => inCat(cfg, c, f.cat!))) // 내역 줄마다 적은 분류도 (빈 분류는 미분류)
     && (!f.acc || touches(cfg, t, f.acc))
     && (store == null || storeKey(storeOf(t, find)) === store)
     && (!parsed.length || matchTx(cfg, t, parsed));

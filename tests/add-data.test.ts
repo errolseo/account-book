@@ -135,7 +135,7 @@ test('planRows: 품목마다 할인 전 가격·할인·적립 (포인트 이름
   assert.deepEqual(p[3].errors, [
     'items 의 1번째의 discount(할인)는 {"할인 이름": 금액} 이나 0 이상의 정수로 적어요',
     'items 의 2번째의 earn 적립량은 양수로 적어요 (pt)',
-    'items 의 3번째에 모르는 칸이에요: note (쓸 수 있는 칸: item, amount, discount, earn)',
+    'items 의 3번째에 모르는 칸이에요: note (쓸 수 있는 칸: cat, item, amount, discount, earn)',
   ]);
   assert.deepEqual(p[4].tx.items, [{ item: 'A', amount: -8000, discount: -1000 }], '취소는 품목도 음수, 품목 적립은 적지 않는다');
   assert.equal(p[4].tx.amount, -7000);
